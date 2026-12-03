@@ -287,6 +287,22 @@
   .mode.on i{color:var(--gold)}
   .mode.on em{max-height:40px}
   .mode.locked{opacity:.45}
+  #stashPanel{position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:60;background:rgba(8,10,24,.5)}
+  #stashPanel.show{display:flex}
+  #stashPanel .st-card{width:min(620px,94vw);background:#16203a;border:2px solid #ffd23f;border-radius:6px;padding:18px 20px;color:#eef6ff;font:600 16px system-ui,sans-serif;box-shadow:0 10px 0 rgba(0,0,0,.35)}
+  #stashPanel .st-h{font:800 22px system-ui,sans-serif;letter-spacing:.12em;color:#ffd23f;display:flex;gap:14px;align-items:center;margin-bottom:12px}
+  #stashPanel .st-cap{font:700 15px system-ui;color:#c9d6ea;letter-spacing:0;flex:1}
+  #stashPanel .st-x{background:none;border:0;color:#fff;font-size:20px;cursor:pointer}
+  #stashPanel .st-cols{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  #stashPanel .st-cols b{display:block;margin-bottom:6px;color:#7ff3ea;font-size:15px;letter-spacing:.06em;text-transform:uppercase}
+  #stashPanel ul{list-style:none;margin:0;padding:0;max-height:46vh;overflow:auto;background:rgba(0,0,0,.2);border-radius:4px}
+  #stashPanel li{display:flex;justify-content:space-between;padding:8px 10px;border-bottom:1px solid rgba(255,255,255,.07);cursor:pointer;font-size:16px}
+  #stashPanel li:hover{background:rgba(127,243,234,.14)}#stashPanel li.full{background:rgba(255,90,80,.25)}
+  #stashPanel li i{font-style:normal;color:#ffd23f}#stashPanel li.empty{color:#8a96b0;cursor:default}
+  #stashPanel .st-help{margin-top:10px;font:600 13px system-ui;color:#9fb0c8}
+  #restFade{position:fixed;inset:0;z-index:70;background:#05070f;opacity:0;pointer-events:none;transition:opacity .8s;display:flex;align-items:center;justify-content:center}
+  #restFade.on{opacity:1}
+  #restFade span{color:#eef6ff;font:600 20px system-ui,sans-serif;max-width:620px;text-align:center;line-height:1.5}
   #mpPanel{position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:60;background:rgba(8,10,24,.45)}
   #mpPanel.show{display:flex}
   #mpPanel .mp-card{width:min(440px,92vw);background:#16203a;border:2px solid #7ff3ea;border-radius:6px;padding:18px 20px;color:#eef6ff;font:600 15px system-ui,sans-serif;box-shadow:0 10px 0 rgba(0,0,0,.35);transform:skewX(-2deg)}
@@ -3373,6 +3389,16 @@ body.wbui.wbui-talking #wpnChip{opacity:0}
     /* ---------- public API */
     const api = {
       tick: tickDoors, inHouse, bareAt, hillsWorld, plotCircle, turnHouse, hillAt, get doors() { return doors; }, get house() { return H; },
+      // furniture the player can use: nearest placed item of the given kinds, with its world position
+      furnitureNear(wx, wz, maxd = 1.6, kinds) {
+        if (!H || !PLOT) return null; let best = null, bd = maxd;
+        for (const it of H.items || []) {
+          if (kinds && !kinds.includes(it.f)) continue;
+          const [x, z, ry] = toWorld(it.x, it.z, it.rot || 0), d = Math.hypot(x - wx, z - wz);
+          if (d < bd) { bd = d; best = { it, wx: x, wz: z, wry: ry, wy: PLOT.y + itemY(it) }; }
+        }
+        return best;
+      },
       nearestDoor(wx, wz, maxd = 2) { let best = null, bd = maxd; for (const d of doors) { const dd = Math.hypot(d.wx - wx, d.wz - wz); if (dd < bd) { bd = dd; best = d; } } return best; },
       toggleDoor(d) { if (d) d.open = !d.open; return d; },
       enterBuild, exitBuild, update, rebuild, save, load, undo, redo, rotate, resizeStep, upgrade, select, setTool, setStorey, setStarter,
@@ -4265,8 +4291,8 @@ body.wbui.wbui-talking #wpnChip{opacity:0}
     const pud = { c: new V2(), v: new V2(), r: 0, foam: [] };
     function dropButter(at) {
       const m = makeButter(); m.position.set(at.x, .02, at.y); scene.add(m);
-      S.foods.push({ kind: 'butter', m, c: at.clone(), left: 1, v: new V2() });
-      if (!puddle.visible) { pud.c.copy(at); pud.r = .005; puddle.visible = true; }
+      S.foods.push({ kind: 'butter', m, c: new V2(at.x, at.y), left: 1, v: new V2() });
+      if (!puddle.visible) { pud.c.set(at.x, at.y); pud.r = .005; puddle.visible = true; }
       say('Butter in. Watch it melt and run as you tilt');
     }
     function stepButter(b, dt) {
@@ -6142,6 +6168,7 @@ addEventListener('keydown', e => {
   if (keys[e.code]) return; keys[e.code] = true;
   if (G.state === 'build') return;            // the home builder has its own keys
   if (G.state === 'cook') { if (COOK) COOK.key(e.code, true); return; }
+  if (G.state === 'stash') { if (e.code === 'Escape' || e.code === 'KeyT' || e.code === 'KeyI') closeStash(); return; }
   if (G.state === 'over' && e.code === 'Enter') return respawn();
   if (G.state === 'title') { if (e.code === 'KeyO') { MP.togglePanel(); return; } lobbyKey(e.code); return; }
   if (e.code === 'Escape' && G.state === 'skills') { toggleSkills(); return; }
@@ -9489,9 +9516,103 @@ function bossAI(e, dt) {
 }
 
 /* ---- per-frame ---- */
+// ===================== HOME LIFE =====================
+// The builder's furniture does what its perk says: sleep in a bed or futon (full heal, saved, "rested" bonus),
+// sit on cushions and benches, rest by the sunken hearth, soak in the barrel bath (ki regen), take a blade from
+// the sword stand, read the alcove scroll, and keep things in chests / the step chest (bag <-> storage panel).
+const STASH = (() => { try { return JSON.parse(localStorage.getItem('wb_stash')) || {}; } catch (_) { return {}; } })();
+const saveStash = () => { try { localStorage.setItem('wb_stash', JSON.stringify(STASH)); } catch (_) {} };
+const stashUsed = () => Object.values(STASH).reduce((a, b) => a + b, 0);
+function stashCap() {
+  if (!HOUSE || !HOUSE.house) return 0;
+  let c = 0; for (const it of HOUSE.house.items || []) { if (it.f === 'chest') c += [10, 25, 50][it.tier || 0]; if (it.f === 'tansu') c += 10; }
+  return c;
+}
+const LORE = [
+  [['SCROLL', 'Before the Bells, the valley wind had no voice. The first smith hung a bell in a pine and the wind learned to speak.'],
+   ['SCROLL', 'Every gust since then is a word. Ring a bell backwards and the valley forgets how to breathe.']],
+  [['SCROLL', 'The Kiln clan once forged the Bells. Their masks were made to hold back the heat of the forge, not to hide faces.'],
+   ['SCROLL', 'Someone has taught them to forget that.']],
+  [['SCROLL', 'Shepherds on the high meadows tell of lights that hang over the herds on still nights, and of cows that come home… dizzy.'],
+   ['SCROLL', 'Nobody believes the shepherds. The cows, though, will not graze beneath a clear sky.']],
+  [['SCROLL', 'A blade is a promise. A bow is patience. A fist is the last honest argument. Train all three, and the wind will follow you.']],
+];
+function homeTick(dt) {
+  if (!P) return;
+  if (P.restedT > 0) { P.restedT -= dt; if (P.restedT <= 0) { applySkills(true); pop(P.pos.clone().add(new V3(0, 2.4, 0)), 'Rested bonus faded', '', 20, '#c9d6ea'); } }
+  if (P.soakT > 0) { P.soakT -= dt; P.ki = Math.min(100, P.ki + dt * 3); }
+}
+function homeInteract() {
+  if (!HOUSE || !HOUSE.furnitureNear || !P) return null;
+  const f = HOUSE.furnitureNear(P.pos.x, P.pos.z, 1.7, ['bed', 'futon', 'zabuton', 'bench', 'irori', 'ofuro', 'chest', 'tansu', 'katana', 'scroll']);
+  if (!f || Math.abs(P.pos.y - f.wy) > 1.6) return null;
+  const id = f.it.f;
+  if (id === 'bed' || id === 'futon') return { label: 'Sleep', go: () => sleepAt(f) };
+  if (id === 'zabuton' || id === 'bench') return { label: P.sit ? 'Stand up' : 'Sit down', go: () => sitAt(f) };
+  if (id === 'irori') return { label: 'Rest by the hearth', go: () => { fadeRest('You warm your hands by the coals. Health restored, game saved.', () => { P.hp = P.maxHp; P.ki = 100; saveGame(); }); } };
+  if (id === 'ofuro') return { label: 'Soak in the bath', go: () => { fadeRest('Hot water to the chin. Ki flows faster for ten minutes.', () => { P.soakT = 600; P.ki = 100; }); } };
+  if (id === 'chest' || id === 'tansu') return { label: 'Open storage', go: () => openStash() };
+  if (id === 'katana') return { label: 'Take a blade from the stand', go: () => { const B = ['katana', 'tanto', 'yari', 'bo'], i = (B.indexOf(P.weapon) + 1) % B.length; setWeapon(B[i]); } };
+  if (id === 'scroll') return { label: 'Read the scroll', go: () => { const n = +(localStorage.getItem('wb_lore') || 0); localStorage.setItem('wb_lore', n + 1); talk(LORE[n % LORE.length].map(l => l.slice())); } };
+  return null;
+}
+function fadeRest(msg, fx, dur = 1.6) {
+  let el = document.getElementById('restFade');
+  if (!el) { el = document.createElement('div'); el.id = 'restFade'; document.body.appendChild(el); }
+  el.innerHTML = '<span>' + msg + '</span>'; el.classList.add('on');
+  setTimeout(() => { fx(); }, dur * 500);
+  setTimeout(() => el.classList.remove('on'), dur * 1000);
+}
+function sleepAt(f) {
+  P.pos.set(f.wx, f.wy + .15, f.wz); P.vel.set(0, 0, 0); P.facing = f.wry;
+  if (P.ch.anim.acts.kneel) P.ch.anim.play('kneel', { fade: .2 });
+  const tier = f.it.f === 'bed' ? (f.it.tier || 0) : -1, bonus = tier >= 2 ? .2 : tier >= 1 ? .1 : 0;
+  fadeRest(bonus ? 'You sleep deeply. Health and ki restored, game saved. Rested: +' + Math.round(bonus * 100) + '% max HP for 10 minutes.' : 'You sleep on the futon. Health and ki restored, game saved.', () => {
+    applySkills(false); if (bonus) { P.maxHp = Math.round(P.maxHp * (1 + bonus)); P.restedT = 600; }
+    P.hp = P.maxHp; P.ki = 100; saveGame();
+    P.ch.anim.play('idle_stretch', { fade: .3 });
+  }, 2.6);
+}
+function sitAt(f) {
+  if (P.sit) { P.sit = false; P.ch.anim.play('idle', { fade: .2 }); return; }
+  P.pos.set(f.wx, f.wy + (f.it.f === 'bench' ? .25 : .05), f.wz); P.vel.set(0, 0, 0);
+  // face the room: away from the nearest wall side of the piece (benches face their front)
+  P.facing = f.wry + (f.it.f === 'bench' ? PI : 0);
+  P.sit = true;
+}
+function openStash() {
+  let el = document.getElementById('stashPanel');
+  if (!el) {
+    el = document.createElement('div'); el.id = 'stashPanel';
+    el.innerHTML = `<div class="st-card"><div class="st-h">STORAGE<span class="st-cap"></span><button class="st-x" title="Close (Esc)">✕</button></div>
+      <div class="st-cols"><div><b>Your bag</b><ul class="st-bag"></ul></div><div><b>Chests</b><ul class="st-box"></ul></div></div>
+      <div class="st-help">Click to move one · Shift-click to move all</div></div>`;
+    document.body.appendChild(el);
+    el.querySelector('.st-x').onclick = () => closeStash();
+    el.addEventListener('mousedown', e => e.stopPropagation()); el.addEventListener('keydown', e => e.stopPropagation());
+  }
+  G.prevState = G.state; G.state = 'stash'; el.classList.add('show'); renderStash();
+  if (document.exitPointerLock) document.exitPointerLock();
+}
+function closeStash() { const el = document.getElementById('stashPanel'); if (el) el.classList.remove('show'); if (G.state === 'stash') G.state = 'play'; }
+function renderStash() {
+  const el = document.getElementById('stashPanel'); if (!el) return;
+  const cap = stashCap(), used = stashUsed(), name = k => (window.WBAnimals && WBAnimals.ITEM_NAMES[k]) || (window.WBCook && WBCook.DISH_NAMES[k]) || k;
+  el.querySelector('.st-cap').textContent = used + ' / ' + cap;
+  const li = (k, n, side) => `<li data-k="${k}" data-s="${side}"><span>${name(k)}</span><i>×${n}</i></li>`;
+  el.querySelector('.st-bag').innerHTML = Object.entries(INV).filter(([, n]) => n > 0).map(([k, n]) => li(k, n, 'bag')).join('') || '<li class="empty">Empty</li>';
+  el.querySelector('.st-box').innerHTML = Object.entries(STASH).filter(([, n]) => n > 0).map(([k, n]) => li(k, n, 'box')).join('') || '<li class="empty">' + (cap ? 'Empty' : 'Build a chest to store things') + '</li>';
+  el.querySelectorAll('li[data-k]').forEach(n => n.onclick = e => {
+    const k = n.dataset.k, all = e.shiftKey;
+    if (n.dataset.s === 'bag') { let m = all ? INV[k] : 1; m = Math.min(m, stashCap() - stashUsed()); if (m <= 0) { n.classList.add('full'); return; } if (takeItem(k, m)) { STASH[k] = (STASH[k] || 0) + m; saveStash(); } }
+    else { const m = all ? STASH[k] : 1; STASH[k] -= m; if (STASH[k] <= 0) delete STASH[k]; saveStash(); INV[k] = (INV[k] || 0) + m; try { localStorage.setItem('wb_inv', JSON.stringify(INV)); } catch (_) {} renderBag(); }
+    renderStash();
+  });
+}
 function interactTarget() {
   if (!P) return null;
   { const m = MP.interact(); if (m) return m; }
+  { const h = homeInteract(); if (h) return h; }
   const s = curStep();
   if (s && s.type === 'talk' && P.pos.distanceTo(M.pos) < 4) return { label: 'Talk to Master Gen', go: () => talk(s.lines, advance) };
   if (P.pos.distanceTo(M.pos) < 4 && !DLG.on) return { label: 'Talk to Master Gen', go: () => talk([['GEN', MS.done ? 'The wind is back. Go on, explore. Old men need naps.' :
@@ -10054,7 +10175,7 @@ function loop(now) {
     P.ch.anim.update(dt); updateMentor(dt); M.ch.anim.update(dt); updateEnemies(dt); updateAllies(dt); updateProjectiles(dt);
     $('reticle').style.display = 'none';
   }
-  updateFx(dt); updateVFX(dt); weaponTick(dt); ufoTick(dt); MP.tick(dt);
+  updateFx(dt); updateVFX(dt); weaponTick(dt); ufoTick(dt); homeTick(dt); MP.tick(dt);
   if (HOUSE) HOUSE.tick(dt);
   if (WBA && P && G.state !== 'build') WBA.update(G.state === 'play' && G.hitstop > 0 ? 0 : dt, P);
   if (G.state !== 'build' && G.state !== 'cook') updateCamera(raw);
