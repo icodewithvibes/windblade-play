@@ -1335,6 +1335,7 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
       <label>Mouse sensitivity <input type="range" id="setSens" min="0.3" max="2.5" step="0.05"></label>
       <label>Field of view <input type="range" id="setFov" min="45" max="80" step="1"></label>
       <label>Start camera <select id="setCam"><option value="third">Third person</option><option value="first">First person</option></select></label>
+      <label>Graphics <select id="setGfx"><option value="auto">Auto (recommended)</option><option value="high">High</option><option value="med">Balanced</option><option value="low">Performance</option></select></label>
       <label>Colour theme <select id="setTheme"><option value="sky">Sky Shrine</option><option value="sumi">Sumi &amp; Gold</option><option value="storm">Storm Indigo</option><option value="lacquer">Crimson Lacquer</option><option value="jade">Jade Temple</option><option value="sakura">Dusk Sakura</option></select></label>
     </div></section>
   </div>
@@ -1353,6 +1354,7 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
       <label>Field of view <input type="range" id="pzFov" min="45" max="80" step="1"></label>
       <label>Invert look <input type="checkbox" id="pzInv"></label>
       <label>Volume <input type="range" id="pzVol" min="0" max="1" step="0.05"></label>
+      <label>Graphics <select id="pzGfx"><option value="auto">Auto</option><option value="high">High</option><option value="med">Balanced</option><option value="low">Performance</option></select></label>
     </div>
     <button data-a="lobby">Quit to lobby</button>
     <p>Progress saves automatically after each objective and chest.</p>
@@ -4908,8 +4910,68 @@ const $ = id => document.getElementById(id);
 const UP = new V3(0, 1, 0);
 
 /* ================= renderer / scene ================= */
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+/* ================= performance: quality tiers + dynamic resolution =================
+   Weak GPUs (Mali / PowerVR / older Adreno / low-end Intel, most ARM Chromebooks) start on 'low'. Every tier keeps
+   the same models, ink, toon bands and animation; tiers only change render resolution, post-processing (bloom,
+   MSAA), shadow-map size and how far out grass is drawn. 'auto' then measures frame time and trims or restores the
+   render scale (and, if needed, steps the tier) to hold a smooth frame rate. F8 shows the frame-rate readout. */
+const PERF = (() => {
+  let gpu = '';
+  try {
+    const c = document.createElement('canvas'), gl = c.getContext('webgl');
+    const e = gl && gl.getExtension('WEBGL_debug_renderer_info');
+    gpu = e ? String(gl.getParameter(e.UNMASKED_RENDERER_WEBGL)) : '';
+    const l = gl && gl.getExtension('WEBGL_lose_context'); if (l) l.loseContext();
+  } catch (_) {}
+  const ua = navigator.userAgent, cores = navigator.hardwareConcurrency || 8, mem = navigator.deviceMemory || 8;
+  const weakGpu = /Mali|PowerVR|Adreno \(TM\) [3-6]\d\d|Intel\(R\) (HD|UHD) Graphics( [4-6]\d\d)?(?!\d)|SwiftShader|llvmpipe|Software/i.test(gpu);
+  const strongGpu = /NVIDIA|GeForce|Radeon|Iris|Apple M|Adreno \(TM\) [7-9]\d\d/i.test(gpu);
+  const weak = weakGpu || (!strongGpu && (/CrOS/.test(ua) || mem <= 4) && cores <= 8);
+  const TIER = {
+    high: { dpr: 2, ld: 'high', grass: 999, chars: 999, minScale: .75 },
+    med: { dpr: 1.25, ld: 'med', grass: 120, chars: 170, minScale: .7 },
+    low: { dpr: 1, ld: 'low', grass: 70, chars: 120, minScale: .6 },
+  };
+  const P = { gpu, weak, TIER, mode: 'auto', tier: weak ? 'low' : 'high', scale: 1, ema: 16.7, slow: 0, fast: 0, frame: 0, show: false, js: 0 };
+  P.setMode = m => {
+    P.mode = TIER[m] || m === 'auto' ? m : 'auto';
+    P.tier = P.mode === 'auto' ? (weak ? 'low' : 'high') : P.mode; P.scale = 1; P.apply();
+  };
+  P.ratio = () => Math.max(.5, Math.min(devicePixelRatio || 1, TIER[P.tier].dpr) * P.scale);
+  P.apply = () => {
+    if (typeof renderer === 'undefined') return;
+    renderer.setPixelRatio(P.ratio()); renderer.setSize(innerWidth, innerHeight); if (typeof syncRes === 'function') syncRes();
+    if (window.LookDev && LookDev.setQuality) LookDev.setQuality(TIER[P.tier].ld);
+    P.grassDist = TIER[P.tier].grass; P.charDist = TIER[P.tier].chars;
+  };
+  P.grassDist = TIER[P.tier].grass; P.charDist = TIER[P.tier].chars;
+  // called once per frame with the real frame time (ms); adjusts at most every ~1.2 s so it never flickers
+  P.tick = ms => {
+    P.frame++;
+    if (ms > 0 && ms < 250) P.ema += (ms - P.ema) * .06;
+    if (P.mode !== 'auto' && P.mode !== P.tier) return;
+    if (P.ema > 23) { P.slow++; P.fast = 0; } else if (P.ema < 15.5) { P.fast++; P.slow = 0; } else { P.slow = Math.max(0, P.slow - 1); P.fast = Math.max(0, P.fast - 1); }
+    const T = TIER[P.tier];
+    if (P.slow > 70) {
+      P.slow = 0; P.ema = 16.7;
+      if (P.scale > T.minScale + .01) { P.scale = Math.max(T.minScale, P.scale - .1); P.apply(); }
+      else if (P.mode === 'auto' && P.tier !== 'low') { P.tier = P.tier === 'high' ? 'med' : 'low'; P.scale = 1; P.apply(); }
+    } else if (P.fast > 240) {
+      P.fast = 0;
+      if (P.scale < 1) { P.scale = Math.min(1, P.scale + .1); P.apply(); }
+      else if (P.mode === 'auto' && !weak && P.tier !== 'high') { P.tier = P.tier === 'low' ? 'med' : 'high'; P.scale = .8; P.apply(); }
+    }
+    if (P.show && P.frame % 15 === 0) {
+      let el = document.getElementById('perfHud');
+      if (!el) { el = document.createElement('div'); el.id = 'perfHud'; el.style.cssText = 'position:fixed;left:8px;top:8px;z-index:99999;font:600 12px/1.35 monospace;color:#fff;background:rgba(10,12,24,.72);padding:5px 8px;border-radius:6px;pointer-events:none;white-space:pre'; document.body.appendChild(el); }
+      el.textContent = `${Math.round(1000 / P.ema)} fps  ${P.ema.toFixed(1)} ms (js ${P.js.toFixed(1)})\n${P.tier}${P.mode === 'auto' ? ' (auto)' : ''}  scale ${P.scale.toFixed(2)}  ${RES.x}x${RES.y}\n${(gpu || 'gpu ?').slice(0, 48)}`;
+    }
+  };
+  addEventListener('keydown', e => { if (e.code === 'F8') { P.show = !P.show; const el = document.getElementById('perfHud'); if (el) el.style.display = P.show ? '' : 'none'; } });
+  return P;
+})();
+const renderer = new THREE.WebGLRenderer({ antialias: !PERF.weak, powerPreference: 'high-performance' });
+renderer.setPixelRatio(PERF.ratio());
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -5312,19 +5374,77 @@ function spawnFlora(root) {
       g.boundingSphere = new THREE.Sphere(new V3(cx, ym + hgt / 2, cz), CH * .75 + hgt);
       const im = new THREE.InstancedMesh(g, F.mat, L.length);
       L.forEach((p, i) => { q.setFromAxisAngle(up, p[3]); mtx.compose(ps.set(p[0], p[1], p[2]), q, sc.set(p[4], p[4] * rand(.9, 1.1), p[4])); im.setMatrixAt(i, mtx); });
-      im.castShadow = tall; im.receiveShadow = true;
+      im.castShadow = tall; im.receiveShadow = true; im.frustumCulled = true;
       scene.add(im); FLORA_IM.push(im);
+      if (!tall) GRASS_CH.push({ im, x: cx, z: cz, r: CH * .75 + hgt });
     }
     S[id] = F.list.length;
   }
   window.__flora = S;
 }
-function placeInstanced(geo, mat, list, ink = INK.prop, shadow = true) {
-  const im = new THREE.InstancedMesh(geo, mat, list.length);
-  list.forEach((m, i) => { im.setMatrixAt(i, m.m || m); if (m.c) im.setColorAt(i, m.c); });
-  im.castShadow = shadow; im.receiveShadow = true; scene.add(im);
-  if (ink) addInk(im, ink);
-  return im;
+/* Animated characters are skinned meshes, which three.js never frustum-culls (their bones move them), so every
+   villager, animal, enemy and mount was drawn - with its shadow and ink - even behind the camera or across the
+   valley. charCull() hides whole character groups that are outside the view (padded, so shadows still land) or
+   beyond the tier's distance, just for the render call; charUncull() puts them back so game logic never sees it. */
+const CULLR = new WeakMap(), _cullFr = new THREE.Frustum(), _cullM = new THREE.Matrix4(), _cullS = new THREE.Sphere(), _cullBox = new THREE.Box3(), _cullHid = [];
+function charCull() {
+  _cullM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); _cullFr.setFromProjectionMatrix(_cullM);
+  const cp = camera.position, maxD = PERF.charDist, keep = P && P.ch && P.ch.root;
+  for (const g of scene.children) {
+    if (g.isMesh || g.isLight || g.isCamera || g === keep || !g.visible) continue;
+    let r = CULLR.get(g);
+    if (r === undefined || (r === 0 && (PERF.frame + g.id) % 120 === 0)) {
+      let sk = false; g.traverse(o => { if (o.isSkinnedMesh) sk = true; });
+      if (sk) { _cullBox.setFromObject(g); const sz = _cullBox.getSize(_cullS.center); r = Math.max(1.6, sz.length() * .5 + 1.5); } else r = 0;
+      CULLR.set(g, r);
+    }
+    if (!r) continue;
+    g.getWorldPosition(_cullS.center); _cullS.radius = r + 2.5;
+    const d = _cullS.center.distanceTo(cp);
+    if (d > maxD + r || !_cullFr.intersectsSphere(_cullS)) { g.visible = false; _cullHid.push(g); }
+  }
+}
+function charUncull() { for (const g of _cullHid) g.visible = true; _cullHid.length = 0; }
+const GRASS_CH = [];
+function grassCull() {
+  const d = PERF.grassDist, cp = camera.position;
+  for (const c of GRASS_CH) c.im.visible = d > 900 || Math.hypot(c.x - cp.x, c.z - cp.z) - c.r < d;
+}
+// Instanced scatter split into 40 m cells, each with a bounding sphere that covers its instances, so the renderer
+// skips cells outside the view (and outside the shadow camera) instead of drawing the whole valley every frame.
+// The ink hull is built once per shape and shares each cell's instance matrices. cull: register cells for
+// distance culling (grass and other ground cover only, see grassCull).
+function placeInstanced(geo, mat, list, ink = INK.prop, shadow = true, cull = false) {
+  if (!list.length) return null;
+  if (!geo.boundingSphere) geo.computeBoundingSphere();
+  const br = geo.boundingSphere.radius + geo.boundingSphere.center.length();
+  const CHI = 40, cells = {};
+  for (const it of list) { const e = (it.m || it).elements, k = Math.floor(e[12] / CHI) + ',' + Math.floor(e[14] / CHI); (cells[k] = cells[k] || []).push(it); }
+  const hull = ink ? smoothHull(geo) : null;
+  const wrap = (src, sph) => { const g = new THREE.BufferGeometry(); for (const a in src.attributes) g.setAttribute(a, src.attributes[a]); if (src.index) g.setIndex(src.index); g.boundingSphere = sph; return g; };
+  let first = null;
+  for (const k in cells) {
+    const L = cells[k];
+    let cx = 0, cy = 0, cz = 0;
+    for (const it of L) { const e = (it.m || it).elements; cx += e[12]; cy += e[13]; cz += e[14]; }
+    cx /= L.length; cy /= L.length; cz /= L.length;
+    let r = 0;
+    for (const it of L) {
+      const e = (it.m || it).elements, sc = Math.max(Math.hypot(e[0], e[1], e[2]), Math.hypot(e[4], e[5], e[6]), Math.hypot(e[8], e[9], e[10]));
+      r = Math.max(r, Math.hypot(e[12] - cx, e[13] - cy, e[14] - cz) + br * sc);
+    }
+    const sph = new THREE.Sphere(new V3(cx, cy, cz), r + .5);
+    const im = new THREE.InstancedMesh(wrap(geo, sph), mat, L.length);
+    L.forEach((m, i) => { im.setMatrixAt(i, m.m || m); if (m.c) im.setColorAt(i, m.c); });
+    im.castShadow = shadow; im.receiveShadow = true; im.frustumCulled = true; scene.add(im);   // r128 InstancedMesh defaults to never culling
+    if (hull) {
+      const o = new THREE.InstancedMesh(wrap(hull, new THREE.Sphere(sph.center.clone(), sph.radius + .3)), inkMat(ink, ''), L.length);
+      o.instanceMatrix = im.instanceMatrix; o.raycast = () => {}; o.frustumCulled = true; im.add(o);
+    }
+    if (cull) GRASS_CH.push({ im, x: cx, z: cz, r: sph.radius });
+    first = first || im;
+  }
+  return first;
 }
 
 /* ---- terrain ---- */
@@ -5547,8 +5667,8 @@ function fence(x0, z0, x1, z1) {
     for (const hh of [9, 7.2]) leaves.push(M4(x, y + hh * s - .2, z, 0, rand(0, TAU), 0, rand(.8, 1.2)));
     colliders.push({ x, z, r: .2, h: 9, y });
   }
-  placeInstanced(stalkGeo, toon(0xffffff, { flatShading: false, sway: .0022 }), stalks, INK.far);
-  placeInstanced(leafGeo, toon(0x6fb85a, { flatShading: false, sway: .0022 }), leaves, INK.far);
+  placeInstanced(stalkGeo, toon(0xffffff, { flatShading: false, sway: .0022 }), stalks, INK.far, true, true);
+  placeInstanced(leafGeo, toon(0x6fb85a, { flatShading: false, sway: .0022 }), leaves, INK.far, true, true);
   // Ember Ruins: broken kiln walls, charred trees, glowing cracks
   const R = REGIONS.ruins;
   for (let i = 0; i < 16; i++) {
@@ -5655,7 +5775,7 @@ function fence(x0, z0, x1, z1) {
     tuftLists[2].push({ m: M4(x, gy(x, z) - .01, z, 0, rand(0, TAU), 0, rand(.9, 1.3)), c: new THREE.Color(famAt(x, z)).offsetHSL(0, rand(-.04, .04), rand(-.05, .04)) });
   }
   const grassMat = toon(0xffffff, { flatShading: false, sway: 2.4, vertexColors: true }); grassMat.side = THREE.DoubleSide;
-  tuftLists.forEach((l, i) => { const im = placeInstanced(tuftGeos[i], grassMat, l, 0, false); im.castShadow = false; });
+  tuftLists.forEach((l, i) => placeInstanced(tuftGeos[i], grassMat, l, 0, false, true));
   // wildflowers sitting inside the lusher patches: three-petal heads on thin stems
   const flowerGeo = (() => {
     const parts = [{ g: new THREE.CylinderGeometry(.008, .01, .26, 3), m: M4(0, .13, 0) }];
@@ -10923,6 +11043,7 @@ function buildPause() {
   const sv = $('pzSens'), fv = $('pzFov'), iv = $('pzInv');
   sv.value = SET.sens; fv.value = SET.fov; iv.checked = !!SET.inv;
   const vv = $('pzVol'); vv.value = SET.vol ?? .7; vv.oninput = () => { SET.vol = +vv.value; saveSet(); SFX.vol(SET.vol); };
+  { const pg = $('pzGfx'); if (pg) { pg.value = SET.gfx || 'auto'; pg.onchange = () => { SET.gfx = pg.value; saveSet(); PERF.setMode(SET.gfx); const gx = $('setGfx'); if (gx) gx.value = SET.gfx; }; } }
   sv.oninput = () => { SET.sens = +sv.value; saveSet(); }; fv.oninput = () => { SET.fov = +fv.value; saveSet(); }; iv.onchange = () => { SET.inv = iv.checked; saveSet(); };
 }
 function saveGame() {
@@ -11041,6 +11162,7 @@ function buildLobby() {
   sv.value = SET.sens; fv.value = SET.fov; cv2.value = SET.cam; th.value = SET.theme;
   sv.oninput = () => { SET.sens = +sv.value; saveSet(); }; fv.oninput = () => { SET.fov = +fv.value; saveSet(); };
   cv2.onchange = () => { SET.cam = cv2.value; saveSet(); }; th.onchange = () => { SET.theme = th.value; saveSet(); };
+  { const gx = $('setGfx'); if (gx) { gx.value = SET.gfx || 'auto'; gx.onchange = () => { SET.gfx = gx.value; saveSet(); PERF.setMode(SET.gfx); const pg = $('pzGfx'); if (pg) pg.value = SET.gfx; }; } }
 }
 function showLobby() {
   endRace(true); clearWorld(); setFP(false); cam.fp = 0;
@@ -11170,6 +11292,9 @@ function ambient(dt) {
 let last = performance.now();
 function loop(now) {
   requestAnimationFrame(loop);
+  const t0 = performance.now();
+  PERF.tick(now - last);
+  if (PERF.frame % 10 === 0) grassCull();
   const raw = Math.min(.05, (now - last) / 1000); last = now;
   G.slowT -= raw;
   const dt = raw * (G.slowT > 0 ? .3 : 1);   // Flicker / Thunder Rush slow motion
@@ -11198,10 +11323,12 @@ function loop(now) {
   if (WBA && P && G.state !== 'build') WBA.update(G.state === 'play' && G.hitstop > 0 ? 0 : dt, P);
   if (G.state !== 'build' && G.state !== 'cook') updateCamera(raw);
   if (G.state === 'cook' && COOK) { COOK.update(raw, innerWidth / innerHeight); renderer.render(COOK.scene, COOK.camera); }
-  else if (window.LookDev && LookDev.active) LookDev.render(); else renderer.render(scene, camera);
+  else { camera.updateMatrixWorld(); charCull(); if (window.LookDev && LookDev.active) LookDev.render(); else renderer.render(scene, camera); charUncull(); }
   if (G.state === 'skills') renderSkillPreview(raw);
+  PERF.js += (performance.now() - t0 - PERF.js) * .05;
 }
 if (window.LookDev && !window.__LD_OFF) LookDev.init(renderer, scene, camera, { sun, CEL, FOG, clouds, inkMats: () => Object.values(inkCache), state: () => G.state, fp: () => cam.fp,  groundY: (x, z) => gy(x, z), blobs: () => [P, M].concat(enemies, allies).filter(e => e && e.pos && !e.dead && (!e.ch || e.ch.root.visible !== false)) });
+PERF.setMode(SET.gfx || 'auto');
 requestAnimationFrame(loop);
 
 G.ryo = +(localStorage.getItem('wb_ryo') || 0);
@@ -11501,7 +11628,7 @@ const MP = (() => {
 
 MP.init();
 window.MP = MP;
-window.__G = G; window.__get = () => ({ P, M, enemies }); window.__dbg = { get HOUSE() { return HOUSE; }, get WBA() { return WBA; }, get COOK() { return COOK; }, openCook, eatItem, buildGrill, INV, addItem, takeItem, toggleBag, openBuilder, interactTarget, syncHome, MS, MISSIONS, advance, setFocus, spawnEnemyAt, talk, nextLine, cam, get P() { return P; }, spawnEnemy, moveF, moveE, moveR, awaken, toggleLock, jump, attack, throwStar, startWave, start, showSelect, showLobby, setPause, saveGame, loadGame, enemies, fx, VFX, CYC, parry, perfectParry, startRiposte, RACE, startRace, wallAhead, FLORA, FLORA_IM, CHESTS, openChest, PROPGEO, FXG, slashArc, vfx, FXPAL, jumpFx, dashBurst, launchMode, setFP, SET, allies, colliders, groundH, gy, enterPerch, nearTree, colTop, PROP_SPOTS, BUSHES, gainXP, PROG, setWeapon, WEAPKIT, WEAPONS, drawBow, looseBow, weaponTick, projs, loop, camera, renderer, scene, wmGain, wmLvl, curW, ufo: ufoStart, get UFO() { return UFO; }, MOUNTS, MSAVE, mkMount, rideOn, dismount, whistle, tamed, mountTick, get TAME() { return TAME; }, VILLAGERS, SIDE, villagerTalk, playCine, cineSkip, get ACT() { return ACT; }, actStartLocal, actEnd, actSetIt, actMsg, BOARD, startFishing, stopFishing, fishKey, get FS() { return FS; }, FISH, sellFish, FISHLOG, cineOpening, cineBoss, cineBell, cineFinale, cineTalkGen, get CINE() { return CINE; }, BOSSES, LINES, MS_: () => MS, updateMissions, sideJob, sideReady, villagerTick };
+window.__G = G; window.__get = () => ({ P, M, enemies }); window.__dbg = { get HOUSE() { return HOUSE; }, get WBA() { return WBA; }, get COOK() { return COOK; }, openCook, eatItem, buildGrill, INV, addItem, takeItem, toggleBag, openBuilder, interactTarget, syncHome, MS, MISSIONS, advance, setFocus, spawnEnemyAt, talk, nextLine, cam, get P() { return P; }, spawnEnemy, moveF, moveE, moveR, awaken, toggleLock, jump, attack, throwStar, startWave, start, showSelect, showLobby, setPause, saveGame, loadGame, enemies, fx, VFX, CYC, parry, perfectParry, startRiposte, RACE, startRace, wallAhead, FLORA, FLORA_IM, CHESTS, openChest, PROPGEO, FXG, slashArc, vfx, FXPAL, jumpFx, dashBurst, launchMode, setFP, SET, allies, colliders, groundH, gy, enterPerch, nearTree, colTop, PROP_SPOTS, BUSHES, gainXP, PROG, setWeapon, WEAPKIT, WEAPONS, drawBow, looseBow, weaponTick, projs, loop, camera, renderer, scene, wmGain, wmLvl, curW, ufo: ufoStart, get UFO() { return UFO; }, MOUNTS, MSAVE, mkMount, rideOn, dismount, whistle, tamed, mountTick, get TAME() { return TAME; }, VILLAGERS, SIDE, villagerTalk, playCine, cineSkip, get ACT() { return ACT; }, actStartLocal, actEnd, actSetIt, actMsg, BOARD, startFishing, stopFishing, fishKey, get FS() { return FS; }, FISH, sellFish, FISHLOG, cineOpening, cineBoss, cineBell, cineFinale, cineTalkGen, get CINE() { return CINE; }, BOSSES, LINES, MS_: () => MS, updateMissions, sideJob, sideReady, villagerTick, PERF, GRASS_CH };
 })();
 </script>
 <script>/* =====================================================================
