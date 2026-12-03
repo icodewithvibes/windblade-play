@@ -113,6 +113,18 @@
   #chasePrompt{top:62%;color:var(--volt)}
   #help{position:absolute;left:22px;bottom:16px;font-weight:900;font-size:12.5px;color:#fff;line-height:1.75;opacity:.92}
   #help b{background:var(--ink);padding:1px 6px;border-radius:5px;margin-right:3px}
+  #wmap{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(14,10,24,.72);z-index:60}
+  #wmap.on{display:flex}
+  #wmap .frame{position:relative;padding:14px;background:#f3ead2;border-radius:14px;box-shadow:0 0 0 4px #2a2030,0 18px 40px rgba(0,0,0,.45)}
+  #wmap canvas{display:block;border-radius:8px;width:min(82vh,82vw);height:min(82vh,82vw)}
+  #wmap .ttl{position:absolute;left:50%;top:-18px;transform:translateX(-50%);background:#2a2030;color:#f3ead2;font-weight:900;padding:5px 16px;border-radius:16px;letter-spacing:.08em;font-size:14px;white-space:nowrap}
+  #wmap .hint{position:absolute;left:50%;bottom:-16px;transform:translateX(-50%);background:#2a2030;color:#f3ead2;font-weight:700;padding:4px 14px;border-radius:14px;font-size:12px;white-space:nowrap}
+  #escq{position:fixed;left:50%;top:22px;transform:translateX(-50%);display:none;z-index:99;background:rgba(26,20,38,.85);color:#fff;font-weight:900;padding:8px 18px 12px;border-radius:14px;font-size:14px}
+  #escq.on{display:block}
+  #escq i{position:absolute;left:12px;right:12px;bottom:5px;height:4px;border-radius:2px;background:rgba(255,255,255,.2);overflow:hidden}
+  #escq i::after{content:'';position:absolute;inset:0;background:#ff7a5c;transform-origin:left;transform:scaleX(0)}
+  #escq.on i::after{animation:escq 1.2s linear forwards}
+  @keyframes escq{to{transform:scaleX(1)}}
   #lock{position:absolute;left:50%;top:64px;transform:translateX(-50%);font-weight:900;color:#fff;background:rgba(26,20,38,.7);padding:6px 14px;border-radius:20px;font-size:13px}
   #cross{position:absolute;left:50%;top:50%;width:8px;height:8px;margin:-4px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 0 2px var(--ink)}
   #reticle{position:fixed;width:46px;height:46px;margin:-23px 0 0 -23px;pointer-events:none;display:none}
@@ -1345,6 +1357,8 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
   <div id="chasePrompt" class="hint ol">SPACE — SKY CHASE!</div>
   <div id="cross"></div>
   <div id="help" class="ol"></div>
+  <div id="wmap"><div class="frame"><div class="ttl">THE WINDBLADE VALLEY</div><canvas width="760" height="760"></canvas><div class="hint">M or Esc to close</div></div></div>
+  <div id="escq">Keep holding Esc to quit<i></i></div>
   <div id="lock">Mouse steers the camera · click to capture the cursor</div>
 </div>
 
@@ -7461,6 +7475,8 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyB' && G.state === 'skills') { toggleSkills(); return; }
   if (G.state === 'fish') { fishKey(e.code); return; }
   if (G.state === 'cine') { if (e.code === 'Escape') cineSkip(); else if (['KeyT', 'Enter', 'Space', 'KeyJ'].includes(e.code)) { if (DLG.on) nextLine(); else if (CINE) CINE.t = Math.max(CINE.t, (CINE.shot.dur || 0)); } return; }
+  if (G.state === 'map') { if (e.code === 'KeyM' || e.code === 'Escape') toggleMap(false); return; }
+  if (e.code === 'KeyM' && G.state === 'play' && !DLG.on) { toggleMap(true); return; }
   if (e.code === 'Escape' && G.state === 'pause') { setPause(false); return; }
   if (e.code === 'Escape' && G.state === 'play' && !DLG.on) { setPause(true); return; }
   if (G.state === 'play' && e.code === 'KeyP' && !DLG.on) { setFP(!cam.fpOn); return; }
@@ -7490,6 +7506,10 @@ addEventListener('keyup', e => { keys[e.code] = false; if (G.state === 'play' &&
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 const cv = renderer.domElement;
 let locked = false, dragging = false;
+window.__wbLock = () => lockPointer();
+function wantLock() { if (window.wbDesktop && wbDesktop.lock && G.state === 'play' && !locked && !DLG.on && document.hasFocus()) wbDesktop.lock(); }
+addEventListener('focus', () => setTimeout(wantLock, 60));
+if (window.wbDesktop && wbDesktop.onEscHold) wbDesktop.onEscHold(on => { const q = document.getElementById('escq'); if (q) q.classList.toggle('on', on); });
 function lockPointer() { try { const p = cv.requestPointerLock && cv.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (_) {} }
 cv.addEventListener('contextmenu', e => e.preventDefault());
 cv.addEventListener('mousedown', e => {
@@ -12198,6 +12218,61 @@ for (const b of document.querySelectorAll('#raceRes button')) b.onclick = () => 
   $('raceRes').style.display = 'none'; G.state = 'play';
   if (b.dataset.a === 'again') { startRace(); lockPointer(); } else showLobby();
 };
+/* ---- world map (M): a painted top-down chart of the valley, the cove and the islands, with you on it ---- */
+const WMAP = { X0: -280, Z0: -280, S: 760, img: null };
+function wmapPaint() {
+  const N = 380, cv = document.createElement('canvas'); cv.width = cv.height = N;
+  const c = cv.getContext('2d'), im = c.createImageData(N, N), d = im.data, C = new THREE.Color(), T = new THREE.Color();
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const x = WMAP.X0 + (i + .5) / N * WMAP.S, z = WMAP.Z0 + (j + .5) / N * WMAP.S, h = gyBase(x, z), k = (j * N + i) * 4;
+    const lake = Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r * .95, sea = seaAt(x, z) && h < SEA_Y + .05;
+    if (lake) C.set(0x5fb8e0);
+    else if (sea) { const dep = SEA_Y - h; C.set(dep < 1.2 ? 0x7ad8d6 : dep < 3.5 ? 0x45aee0 : dep < 9 ? 0x2a83cc : 0x1d62a8); }
+    else if (h < SEA_Y + 2.6 && (Math.hypot(x, z) > 238 || coastArc(x, z) * sstep(beachR(x, z) - 40, beachR(x, z) - 28, Math.hypot(x, z)) > .5)) C.set(0xeedcaa);
+    else if (h > 34) C.set(0xf4f7ff);
+    else if (h > 16) C.set(0xa79fb6).lerp(T.set(0x8fb36a), clamp((22 - h) / 6, 0, 1));
+    else C.set(0x8fd16a).lerp(T.set(0x6fb85a), sstep(.4, .7, fbm2(x * .03, z * .03)));
+    if (!sea && !lake && pathDist(x, z) < 2.6) C.set(0xd9b980);
+    // flat cel shading from a north-west light
+    if (!sea && !lake) { const sl = (gyBase(x + 2, z + 2) - h) * .07; C.multiplyScalar(clamp(1 - sl, .78, 1.12)); }
+    d[k] = C.r * 255; d[k + 1] = C.g * 255; d[k + 2] = C.b * 255; d[k + 3] = 255;
+  }
+  c.putImageData(im, 0, 0); return cv;
+}
+function wmapDraw() {
+  const cv = document.querySelector('#wmap canvas'), c = cv.getContext('2d'), W = cv.width, sc = W / WMAP.S;
+  const X = x => (x - WMAP.X0) * sc, Z = z => (z - WMAP.Z0) * sc;
+  if (!WMAP.img) WMAP.img = wmapPaint();
+  c.imageSmoothingEnabled = true; c.drawImage(WMAP.img, 0, 0, W, W);
+  // compass rose
+  c.save(); c.translate(W - 46, 46); c.fillStyle = 'rgba(42,32,48,.85)'; c.beginPath(); c.arc(0, 0, 26, 0, TAU); c.fill();
+  c.fillStyle = '#f3ead2'; c.font = '900 13px system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('N', 0, -14);
+  c.beginPath(); c.moveTo(0, -6); c.lineTo(5, 8); c.lineTo(0, 4); c.lineTo(-5, 8); c.closePath(); c.fill(); c.restore();
+  // unopened chests, the lighthouse, boats
+  for (const ch of CHESTS) if (!ch.open) { c.fillStyle = '#e8b830'; c.strokeStyle = '#2a2030'; c.lineWidth = 2; c.beginPath(); c.rect(X(ch.x) - 4, Z(ch.z) - 3, 8, 6); c.fill(); c.stroke(); }
+  { const L = LIGHTHOUSE; c.fillStyle = L.lit ? '#ffe27a' : '#c9473a'; c.strokeStyle = '#2a2030'; c.lineWidth = 2; c.beginPath(); c.arc(X(L.x), Z(L.z), 5, 0, TAU); c.fill(); c.stroke(); }
+  for (const B of BOATS) { c.save(); c.translate(X(B.pos.x), Z(B.pos.z)); c.rotate(-B.yaw); c.fillStyle = '#b57d4e'; c.strokeStyle = '#2a2030'; c.lineWidth = 2;
+    c.beginPath(); c.moveTo(0, 9); c.lineTo(4, -2); c.lineTo(3, -7); c.lineTo(-3, -7); c.lineTo(-4, -2); c.closePath(); c.fill(); c.stroke();
+    c.fillStyle = '#f6eed8'; c.beginPath(); c.moveTo(0, 5); c.lineTo(7, -3); c.lineTo(0, -4); c.closePath(); c.fill(); c.restore(); }
+  // the current objective
+  const tg = typeof stepTarget === 'function' && G.mode === 'story' ? stepTarget() : null;
+  if (tg) { const px = X(tg.x), pz = Z(tg.z), p = .5 + .5 * Math.sin(performance.now() / 200); c.strokeStyle = '#ff5c7a'; c.lineWidth = 3; c.beginPath(); c.arc(px, pz, 9 + p * 4, 0, TAU); c.stroke(); c.fillStyle = '#ff5c7a'; c.beginPath(); c.arc(px, pz, 4, 0, TAU); c.fill(); }
+  // place names
+  c.textAlign = 'center'; c.textBaseline = 'middle';
+  for (const k in PLACES) { const R = PLACES[k]; c.font = '900 15px system-ui'; c.lineWidth = 4; c.strokeStyle = 'rgba(243,234,210,.95)'; c.strokeText(R.name, X(R.x), Z(R.z) - (ISLES[k] ? R.r * sc + 10 : 0)); c.fillStyle = '#2a2030'; c.fillText(R.name, X(R.x), Z(R.z) - (ISLES[k] ? R.r * sc + 10 : 0)); }
+  // you: an arrow pointing the way you face, and a soft ring
+  const px = X(P.pos.x), pz = Z(P.pos.z), f = P.boat ? P.boat.yaw : P.facing;
+  c.fillStyle = 'rgba(255,255,255,.35)'; c.beginPath(); c.arc(px, pz, 15, 0, TAU); c.fill();
+  c.save(); c.translate(px, pz); c.rotate(Math.atan2(Math.cos(f), Math.sin(f)) - PI / 2);
+  c.fillStyle = '#2fd3c4'; c.strokeStyle = '#2a2030'; c.lineWidth = 3; c.beginPath(); c.moveTo(12, 0); c.lineTo(-8, 8); c.lineTo(-4, 0); c.lineTo(-8, -8); c.closePath(); c.stroke(); c.fill(); c.restore();
+  c.font = '900 13px system-ui'; c.lineWidth = 4; c.strokeStyle = '#2a2030'; c.strokeText('YOU', px, pz + 24); c.fillStyle = '#fff'; c.fillText('YOU', px, pz + 24);
+}
+function toggleMap(on) {
+  const el = document.getElementById('wmap');
+  if (on) { if (G.state !== 'play') return; G.state = 'map'; if (document.exitPointerLock) document.exitPointerLock(); wmapDraw(); el.classList.add('on');
+    const tick = () => { if (G.state === 'map') { wmapDraw(); setTimeout(tick, 120); } }; setTimeout(tick, 120); }
+  else { if (G.state !== 'map') return; G.state = 'play'; el.classList.remove('on'); lockPointer(); }
+}
 function setPause(on) {
   if (on) {
     if (G.state !== 'play') return;
@@ -12453,6 +12528,7 @@ function updateHud() {
 function ambient(dt) {
   SFX.wind(dt, P && G.state === 'play' ? Math.hypot(P.vel.x, P.vel.z) + (P.dashT > 0 ? 20 : 0) : 0);
   CEL.time.value += dt;
+  if (G.state !== ambient.st) { if (G.state === 'play') setTimeout(wantLock, 30); ambient.st = G.state; }
   for (const c of clouds) { c.position.x += dt * 2.2; c.position.z += dt * .6; if (c.position.x > 260) c.position.x = -260; if (c.position.z > 260) c.position.z = -260; }
   for (const b of birds) {
     b.a += b.sp * dt; const fl = Math.sin(G.t * 9 + b.ph);
@@ -12815,7 +12891,7 @@ const MP = (() => {
 
 MP.init();
 window.MP = MP;
-window.__G = G; window.__get = () => ({ P, M, enemies }); window.__dbg = { PERF, SET, renderer, scene, camera, BOATS, boardBoat, leaveBoat, WIND, waterY, DOCKS, get FLORA_IM() { return FLORA_IM; }, TREES, GRASS_CH, TREE_CHUNKS, INK_SC, SCEN_SH, get RES() { return RES; }, get HOUSE() { return HOUSE; }, get WBA() { return WBA; }, get COOK() { return COOK; }, openCook, eatItem, buildGrill, INV, addItem, takeItem, toggleBag, openBuilder, interactTarget, syncHome, MS, MISSIONS, advance, setFocus, spawnEnemyAt, talk, nextLine, cam, get P() { return P; }, spawnEnemy, moveF, moveE, moveR, awaken, toggleLock, jump, attack, throwStar, startWave, start, showSelect, showLobby, setPause, saveGame, loadGame, enemies, fx, VFX, CYC, parry, perfectParry, startRiposte, RACE, startRace, wallAhead, FLORA, FLORA_IM, CHESTS, openChest, PROPGEO, FXG, slashArc, vfx, FXPAL, jumpFx, dashBurst, launchMode, setFP, SET, allies, colliders, groundH, gy, enterPerch, nearTree, colTop, PROP_SPOTS, BUSHES, gainXP, PROG, setWeapon, WEAPKIT, WEAPONS, drawBow, looseBow, weaponTick, projs, loop, camera, renderer, scene, wmGain, wmLvl, curW, ufo: ufoStart, get UFO() { return UFO; }, MOUNTS, MSAVE, mkMount, rideOn, dismount, whistle, tamed, mountTick, get TAME() { return TAME; }, VILLAGERS, SIDE, villagerTalk, playCine, cineSkip, get ACT() { return ACT; }, actStartLocal, actEnd, actSetIt, actMsg, BOARD, startFishing, stopFishing, fishKey, get FS() { return FS; }, FISH, sellFish, FISHLOG, cineOpening, cineBoss, cineBell, cineFinale, cineTalkGen, get CINE() { return CINE; }, BOSSES, LINES, MS_: () => MS, updateMissions, sideJob, sideReady, villagerTick, PERF, GRASS_CH, get TREES() { return TREES; }, TREE_CHUNKS, AVATAR, CR, openCreator, closeCreator, crTab, crRandom, setFighter };
+window.__G = G; window.__get = () => ({ P, M, enemies }); window.__dbg = { PERF, SET, renderer, scene, camera, toggleMap, BOATS, boardBoat, leaveBoat, WIND, waterY, DOCKS, get FLORA_IM() { return FLORA_IM; }, TREES, GRASS_CH, TREE_CHUNKS, INK_SC, SCEN_SH, get RES() { return RES; }, get HOUSE() { return HOUSE; }, get WBA() { return WBA; }, get COOK() { return COOK; }, openCook, eatItem, buildGrill, INV, addItem, takeItem, toggleBag, openBuilder, interactTarget, syncHome, MS, MISSIONS, advance, setFocus, spawnEnemyAt, talk, nextLine, cam, get P() { return P; }, spawnEnemy, moveF, moveE, moveR, awaken, toggleLock, jump, attack, throwStar, startWave, start, showSelect, showLobby, setPause, saveGame, loadGame, enemies, fx, VFX, CYC, parry, perfectParry, startRiposte, RACE, startRace, wallAhead, FLORA, FLORA_IM, CHESTS, openChest, PROPGEO, FXG, slashArc, vfx, FXPAL, jumpFx, dashBurst, launchMode, setFP, SET, allies, colliders, groundH, gy, enterPerch, nearTree, colTop, PROP_SPOTS, BUSHES, gainXP, PROG, setWeapon, WEAPKIT, WEAPONS, drawBow, looseBow, weaponTick, projs, loop, camera, renderer, scene, wmGain, wmLvl, curW, ufo: ufoStart, get UFO() { return UFO; }, MOUNTS, MSAVE, mkMount, rideOn, dismount, whistle, tamed, mountTick, get TAME() { return TAME; }, VILLAGERS, SIDE, villagerTalk, playCine, cineSkip, get ACT() { return ACT; }, actStartLocal, actEnd, actSetIt, actMsg, BOARD, startFishing, stopFishing, fishKey, get FS() { return FS; }, FISH, sellFish, FISHLOG, cineOpening, cineBoss, cineBell, cineFinale, cineTalkGen, get CINE() { return CINE; }, BOSSES, LINES, MS_: () => MS, updateMissions, sideJob, sideReady, villagerTick, PERF, GRASS_CH, get TREES() { return TREES; }, TREE_CHUNKS, AVATAR, CR, openCreator, closeCreator, crTab, crRandom, setFighter };
 })();
 </script>
 <script>/* =====================================================================
