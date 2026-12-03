@@ -302,6 +302,16 @@
   #stashPanel .st-help{margin-top:10px;font:600 13px system-ui;color:#9fb0c8}
   #restFade{position:fixed;inset:0;z-index:70;background:#05070f;opacity:0;pointer-events:none;transition:opacity .8s;display:flex;align-items:center;justify-content:center}
   #restFade.on{opacity:1}
+  #cineBars{position:fixed;inset:0;pointer-events:none;z-index:60}
+  #cineBars>i{position:absolute;left:0;right:0;height:0;background:#05070f;transition:height .6s cubic-bezier(.2,.8,.2,1)}
+  #cineBars>i:first-child{top:0}#cineBars>i:nth-child(2){bottom:0}
+  #cineBars.on>i{height:11vh}
+  #cineBars .cap{position:absolute;left:0;right:0;top:calc(11vh + 22px);text-align:center;color:#f4efe2;font:600 italic 22px Georgia,serif;letter-spacing:.04em;text-shadow:0 2px 8px #000;opacity:0;transition:opacity .8s}
+  #cineBars .cap.on{opacity:1}
+  #cineBars .skip{position:absolute;right:26px;bottom:calc(11vh - 30px);color:#fff9;font:700 12px system-ui;opacity:0;transition:opacity .4s}
+  #cineBars.on .skip{opacity:1}
+  body.cine #hud>*:not(#banner),body.cine #actPrompt,body.cine #tdPrompt,body.cine #wp,body.cine .eicon,body.cine #reticle{visibility:hidden!important}
+  body.cine #dlg,body.wbui.cine #dlg{bottom:calc(11vh + 26px)!important}
   #restFade span{color:#eef6ff;font:600 20px system-ui,sans-serif;max-width:620px;text-align:center;line-height:1.5}
   #mpPanel{position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:60;background:rgba(8,10,24,.45)}
   #mpPanel.show{display:flex}
@@ -6203,6 +6213,7 @@ addEventListener('keydown', e => {
   if (G.state === 'title') { if (e.code === 'KeyO') { MP.togglePanel(); return; } lobbyKey(e.code); return; }
   if (e.code === 'Escape' && G.state === 'skills') { toggleSkills(); return; }
   if (e.code === 'KeyB' && G.state === 'skills') { toggleSkills(); return; }
+  if (G.state === 'cine') { if (e.code === 'Escape') cineSkip(); else if (['KeyT', 'Enter', 'Space', 'KeyJ'].includes(e.code)) { if (DLG.on) nextLine(); else if (CINE) CINE.t = Math.max(CINE.t, (CINE.shot.dur || 0)); } return; }
   if (e.code === 'Escape' && G.state === 'pause') { setPause(false); return; }
   if (e.code === 'Escape' && G.state === 'play' && !DLG.on) { setPause(true); return; }
   if (G.state === 'play' && e.code === 'KeyP' && !DLG.on) { setFP(!cam.fpOn); return; }
@@ -6358,6 +6369,7 @@ function updateCamera(dt) {
       camera.position.set(P.pos.x, P.pos.y + 3, P.pos.z - 6); camera.quaternion.set(0, 0, 0, 1);
     }
   }
+  if (G.state === 'cine' && CINE) { cineCamera(); return; }
   if (G.state === 'title' && P) {
     // lobby: the fighter stands on the right third of the frame, softly breathing camera
     const b = Math.sin(G.t * .5) * .06;
@@ -9312,7 +9324,7 @@ function makeBell(col) {
   const g = new THREE.Group(), b = new THREE.Mesh(new THREE.LatheGeometry(pts, 18), wmat(col)); b.castShadow = true; g.add(b); addInk(b, INK.prop);
   const halo = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: .6, side: THREE.DoubleSide, depthWrite: false }));
   halo.scale.setScalar(1.1); g.add(halo); g.userData.halo = halo;
-  scene.add(g); return g;
+  g.userData.col = col; scene.add(g); return g;
 }
 
 /* ---- HUD: dialogue, tracker, waypoint, boss bar, prompts ---- */
@@ -9336,7 +9348,7 @@ function talk(key, cb) {
 function nextLine() {
   if (!DLG.on) return;
   if (!DLG.q.length) { DLG.on = false; UI.dlg.style.display = 'none'; const c = DLG.cb; DLG.cb = null; if (c) c(); return; }
-  const [who, text] = DLG.q.shift(), name = who === 'YOU' ? P.K.short.toUpperCase() : who;
+  const [who, text] = DLG.q.shift(); DLG.who = who; const name = who === 'YOU' ? P.K.short.toUpperCase() : who;
   UI.dlg.querySelector('.who').textContent = name;
   UI.dlg.querySelector('.who').style.background = who === 'YOU' ? P.K.col : SPEAKER[who] || '#1a1426';
   UI.dlg.querySelector('.txt').textContent = text;
@@ -9426,6 +9438,7 @@ function alertEnemy(e, shout) {
 function bossIntro(e) {
   if (e.introDone) return; e.introDone = true;
   const B = BOSSES[e.boss];
+  if (G.mode === 'story' && G.state === 'play') return cineBoss(e, e.boss === 'hollow' && curStep() && curStep().meet);
   banner(B.name, 1800);
   if (e.boss === 'hollow' && curStep() && curStep().meet) talk(curStep().meet);
 }
@@ -10053,6 +10066,143 @@ function villagerTalk(V) {
   });
   talk([[N, d.idle[Math.random() * d.idle.length | 0]]]);
 }
+/* ================= cutscenes =================
+   In-engine scenes: letterbox bars, scripted camera shots, dialogue with over-the-shoulder cuts.
+   A scene is a list of shots. Each shot: { dur, cam(t) -> {pos, look, fov}, start(), lines, caption }.
+   A shot with lines holds until its dialogue is read. T / Enter / Space read on, Esc skips the scene. */
+let CINE = null;
+const _cv = new V3(), _cl = new V3();
+function cineUi() {
+  let el = document.getElementById('cineBars');
+  if (!el) { el = document.createElement('div'); el.id = 'cineBars'; el.innerHTML = '<i></i><i></i><div class="cap"></div><div class="skip">Esc · skip</div>'; document.body.appendChild(el); }
+  return el;
+}
+function playCine(shots, onEnd) {
+  if (!P) { if (onEnd) onEnd(); return; }
+  if (P.mount) dismount();
+  if (G.focus) setFocus(false);
+  P.vel.set(0, 0, 0); P.atk = 0; P.special = null; P.ch.anim.play('idle', { fade: .2 });
+  CINE = { shots, i: -1, t: 0, onEnd, prev: G.state };
+  G.state = 'cine'; document.body.classList.add('cine'); cineUi().classList.add('on');
+  cineNext();
+}
+function cineNext() {
+  const C = CINE; if (!C) return;
+  C.i++; C.t = 0;
+  if (C.i >= C.shots.length) return cineEnd();
+  const s = C.shot = C.shots[C.i];
+  if (s.start) s.start();
+  const cap = cineUi().querySelector('.cap'); cap.textContent = s.caption || ''; cap.classList.toggle('on', !!s.caption);
+  if (s.lines) { C.talking = true; talk(s.lines, () => { if (CINE === C) C.talking = false; }); }
+}
+function cineEnd(skipped) {
+  const C = CINE; if (!C) return;
+  CINE = null; G.state = 'play'; document.body.classList.remove('cine'); cineUi().classList.remove('on');
+  if (DLG.on) { DLG.q = []; DLG.cb = null; DLG.on = false; UI.dlg.style.display = 'none'; }
+  for (const s of C.shots.slice(skipped ? C.i + 1 : C.shots.length)) if (s.start && s.always) s.start();
+  cam.yaw = P.facing + PI; cam.pitch = .3;
+  if (C.onEnd) C.onEnd();
+}
+function cineSkip() { if (CINE) cineEnd(true); }
+function cineTick(dt) {
+  const C = CINE; if (!C) return;
+  C.t += dt;
+  const s = C.shot;
+  if (s.tick) s.tick(dt, C.t);
+  if (!C.talking && C.t >= (s.dur || 0)) cineNext();
+  P.ch.anim.update(dt); M.ch.anim.update(dt);
+  for (const e of enemies) if (!e.dead && e.ch && e.pos.distanceTo(P.pos) < 40) e.ch.anim.update(dt);
+}
+function cineCamera() {
+  const C = CINE, s = C && C.shot; if (!s || !s.cam) return;
+  const k = s.dur ? clamp(C.t / s.dur, 0, 1) : 0, e = k * k * (3 - 2 * k);
+  const r = s.cam(e, C.t);
+  camera.position.copy(r.pos); camera.lookAt(r.look);
+  const fov = r.fov || 40; if (Math.abs(camera.fov - fov) > .01) { camera.fov = fov; camera.updateProjectionMatrix(); }
+}
+// shot helpers
+const head = (A, h = 1.6) => A.pos.clone().setY(A.pos.y + h * (A.scale || 1));
+function dolly(from, to, look0, look1, fov = 40) { return e => ({ pos: _cv.copy(from).lerp(to, e), look: _cl.copy(look0).lerp(look1 || look0, e), fov }); }
+function faceEachOther(A, B) {
+  const a = Math.atan2(B.pos.x - A.pos.x, B.pos.z - A.pos.z);
+  if (A === P) { P.facing = a; P.ch.root.rotation.y = a; } else if (A.ch) { A.facing = a; A.ch.root.rotation.y = a; }
+  const b = a + PI;
+  if (B === P) { P.facing = b; P.ch.root.rotation.y = b; } else if (B.ch) { B.facing = b; B.ch.root.rotation.y = b; }
+}
+// over-the-shoulder dialogue: the camera sits behind whoever is listening, framing whoever speaks
+function talkShot(lines, actors, opts = {}) {
+  const who = w => actors[w] || (w === 'YOU' ? P : null);
+  return { lines, dur: .1, start: () => { const ks = Object.values(actors); if (ks.length) faceEachOther(P, ks[0]); },
+    cam: (e, t) => {
+      const sp = who(DLG.on && DLG.who) || P, other = sp === P ? (Object.values(actors)[0] || M) : P;
+      const d = _cv.copy(sp.pos).sub(other.pos).setY(0); const L = Math.max(.5, d.length()); d.divideScalar(L);
+      const side = new V3(d.z, 0, -d.x), drift = Math.min(t, 6) * .04;
+      const hs = sp.scale || 1;
+      const pos = other.pos.clone().addScaledVector(d, -1.4 - drift).addScaledVector(side, .95).setY(other.pos.y + 1.7 * (other.scale || 1));
+      return { pos, look: sp.pos.clone().setY(sp.pos.y + 1.45 * hs), fov: opts.fov || 38 };
+    } };
+}
+// put Gen a couple of steps in front of the student for a talk
+function genBeside() {
+  const f = P.facing, x = P.pos.x + Math.sin(f) * 2.4, z = P.pos.z + Math.cos(f) * 2.4;
+  if (M.pos.distanceTo(P.pos) > 3.5) { M.pos.set(x, gy(x, z), z); M.ch.root.position.copy(M.pos); }
+  M.state = 'follow'; M.ch.anim.play('idle', { fade: .2 }); faceEachOther(P, M);
+}
+function cineTalkGen(key, done) {
+  playCine([{ dur: .01, start: genBeside }, talkShot(LINES[key], { GEN: M })], done);
+}
+// opening: the morning the wind stopped
+function cineOpening(done) {
+  const D = new V3(0, 3, -46);
+  playCine([
+    { dur: 5, caption: 'Windblade Village · the morning the wind stopped', cam: dolly(new V3(6, 30, 44), new V3(2, 15, 27), new V3(0, 2, 0), new V3(0, 1.5, -8), 42) },
+    { dur: 3.4, caption: 'Not one leaf moving.', cam: dolly(new V3(-4.4, 1.0, 9.6), new V3(-5.6, 1.5, 10.6), new V3(-9, 3.4, 14), new V3(-9, 4.2, 14), 34) },
+    { dur: 3.6, caption: 'The Gale dojo', cam: dolly(new V3(3, 2.2, -27), new V3(1, 3.4, -35), D, D, 40) },
+    { dur: .01, start: genBeside, always: true },
+    { dur: 2.6, cam: e => { const m = head(M, 1.45), a = M.facing + .95 - e * .2, d = 2.6 - e * .5; return { pos: _cv.set(m.x + Math.sin(a) * d, m.y + .05, m.z + Math.cos(a) * d), look: m, fov: 32 }; } },
+    talkShot(LINES.intro, { GEN: M })
+  ], done);
+}
+// boss reveal: low camera pushing in on the boss, name card
+function cineBoss(e, lines, done) {
+  const B = BOSSES[e.boss], s = e.scale || 1;
+  const yawToP = Math.atan2(P.pos.x - e.pos.x, P.pos.z - e.pos.z);
+  e.facing = yawToP; e.ch.root.rotation.y = yawToP;
+  const out = new V3(Math.sin(yawToP), 0, Math.cos(yawToP)), side = new V3(out.z, 0, -out.x);
+  const shots = [{ dur: 2.8, caption: B.title, start: () => banner(B.name, 2400),
+    cam: e2 => ({ pos: e.pos.clone().addScaledVector(out, 7 - e2 * 2.2 * s).addScaledVector(side, 1.6).setY(e.pos.y + .5 + e2 * .5), look: e.pos.clone().setY(e.pos.y + 1.5 * s), fov: 36 }) }];
+  if (lines) shots.push(talkShot(LINES[lines], { 'HOLLOW LORD': e }));
+  playCine(shots, done);
+}
+// bell taken: orbit the student while the wind comes back, then crane up into the trees
+function cineBell(col, done) {
+  const c = P.pos.clone(), b0 = new V3();
+  playCine([
+    { dur: 2.6, start: () => { ring(c.clone().setY(c.y + 1.2), 4, 0xe9fffc); flash(.35, 60); }, cam: e => { const a = P.facing + PI * .25 + e * 1.4; return { pos: _cv.set(c.x + Math.sin(a) * 3.6, c.y + 1.4 + e * .6, c.z + Math.cos(a) * 3.6), look: _cl.set(c.x, c.y + 1.4, c.z), fov: 38 }; } },
+    { dur: 3, caption: 'The wind breathes again', start: () => { burst(c.clone().setY(c.y + 2), 26, col); for (let i = 0; i < 3; i++) later(i * .4, () => ring(c.clone().setY(c.y + .3), 6 + i * 3, col)); },
+      cam: e => { const bx = -Math.sin(P.facing), bz = -Math.cos(P.facing); return { pos: _cv.set(c.x + bx * (3 - e), c.y + 1.2 + e * 1.4, c.z + bz * (3 - e)), look: _cl.set(c.x - bx * 6, c.y + 2 + e * 14, c.z - bz * 6), fov: 50 }; } }
+  ], done);
+}
+// finale: the mask breaks, Sora speaks, Gen waits at home, the valley breathes
+function cineFinale(at, done) {
+  const D = new V3(0, 3.2, -46), gy0 = gy(at.x, at.z);
+  // the two halves of the Hollow mask, cracked down the middle, lying where he fell
+  const halves = [-1, 1].map(sd => {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(.34, 14, 10, sd < 0 ? 0 : PI, PI, 0, PI * .6), Object.assign(wmat(0xece6f4).clone(), { side: THREE.DoubleSide }));
+    m.rotation.set(-PI / 2 + .25, sd * .5, sd * .3); m.position.set(at.x + sd * .32, gy0 + .08, at.z + sd * .1); m.scale.set(1, 1.25, .7);
+    scene.add(m); addInk(m, INK.prop); return m;
+  });
+  later(40, () => halves.forEach(m => scene.remove(m)));
+  const toP = () => { const a = Math.atan2(P.pos.x - at.x, P.pos.z - at.z); return a; };
+  playCine([
+    { dur: 3, caption: 'The mask breaks', start: () => { flash(.6, 80); burst(at.clone().setY(gy0 + 1.2), 30, 0x9b5de5); },
+      cam: e => ({ pos: _cv.set(at.x + 2.6 - e * 1, gy0 + 1.4 - e * .5, at.z + 2.6 - e * 1), look: _cl.set(at.x, gy0 + .1, at.z), fov: 36 }) },
+    { lines: LINES.finale.slice(0, 2), dur: .1, start: () => { const a = toP() + PI; P.facing = a; P.ch.root.rotation.y = a; },
+      cam: (e, t) => { const a = toP(), d = Math.min(t, 6) * .03; return { pos: _cv.set(at.x - Math.sin(a) * (.4 + d), gy0 + .55, at.z - Math.cos(a) * (.4 + d)), look: _cl.copy(P.pos).setY(P.pos.y + 1.45), fov: 40 }; } },
+    { dur: 3.2, lines: LINES.finale.slice(2), cam: dolly(new V3(2, 2.4, -30), new V3(.6, 3, -36), D, D, 38) },
+    { dur: 5, caption: 'The wind returns', start: () => banner('THE WIND RETURNS', 3200), cam: dolly(new V3(-10, 12, 34), new V3(-4, 48, 70), new V3(0, 4, 0), new V3(0, 0, -60), 50) }
+  ], done);
+}
 function interactTarget() {
   if (!P) return null;
   { const m = MP.interact(); if (m) return m; }
@@ -10060,7 +10210,7 @@ function interactTarget() {
   { const h = homeInteract(); if (h) return h; }
   { const v = villagerInteract(); if (v) return v; }
   const s = curStep();
-  if (s && s.type === 'talk' && P.pos.distanceTo(M.pos) < 4) return { label: 'Talk to Master Gen', go: () => talk(s.lines, advance) };
+  if (s && s.type === 'talk' && P.pos.distanceTo(M.pos) < 4) return { label: 'Talk to Master Gen', go: () => cineTalkGen(s.lines, advance) };
   if (P.pos.distanceTo(M.pos) < 4 && !DLG.on) return { label: 'Talk to Master Gen', go: () => talk([['GEN', MS.done ? 'The wind is back. Go on, explore. Old men need naps.' :
     ['Finish what you started, child. ' + (s ? s.text + '.' : ''), 'The wind waits for no one, yet it is never late.', 'Sneak when you can. Fight when you must.'][Math.random() * 3 | 0]]]) };
   for (const c of CHESTS) if (!c.open && Math.hypot(c.x - P.pos.x, c.z - P.pos.z) < 2.3) return { label: 'Open the chest', go: () => openChest(c) };
@@ -10100,12 +10250,13 @@ function updateMissions(dt) {
   G.comboT -= dt; if (G.comboT <= 0) G.combo = 0; G.clearT -= dt;
   const s = curStep();
   // objective checks
+  if (MS.i === 0 && MS.step === 0 && !MS.openSeen && !DLG.on && P.onGround) { MS.openSeen = true; return cineOpening(advance); }
   if (s && !DLG.on) {
     if (s.type === 'goto' && Math.hypot(P.pos.x - s.at.x, P.pos.z - s.at.z) < s.r) advance();
     else if (s.type === 'clear' && MS.camp.length && MS.camp.every(e => e.dead)) { pop(P.pos.clone().add(new V3(0, 3, 0)), 'ROAD CLEARED', 'big', 44); advance(); }
     else if (s.type === 'boss' && MS.boss && MS.boss.dead && !MS.bell) {
       const b = MS.boss, next = curMission().steps[MS.step + 1];
-      if (b.boss === 'hollow') { MS.boss = null; talk('finale', () => { banner('THE WIND RETURNS', 3000); G.score += 10000; advance(); }); }
+      if (b.boss === 'hollow') { MS.boss = null; const at = b.pos.clone(); later(1.2, () => cineFinale(at, () => { G.score += 10000; advance(); })); }
       else if (next && next.type === 'collect') { MS.bell = makeBell(next.bell); { const a = Math.atan2(b.pos.x - P.pos.x, b.pos.z - P.pos.z), bx = b.pos.x + Math.sin(a) * 3.5, bz = b.pos.z + Math.cos(a) * 3.5; MS.bell.position.set(bx, gy(bx, bz) + 1.2, bz); } advance(); }
     } else if (s.type === 'collect' && MS.bell) {
       MS.bell.rotation.y += dt * 1.5; MS.bell.position.y = gy(MS.bell.position.x, MS.bell.position.z) + 1.3 + Math.sin(G.t * 2.5) * .2;
@@ -10114,7 +10265,7 @@ function updateMissions(dt) {
         burst(MS.bell.position, 20, 0xffffff); ring(MS.bell.position, 3, 0xe9fffc); flash(.4, 60);
         pop(P.pos.clone().add(new V3(0, 3, 0)), MS.bonusLost ? 'BELL RECOVERED' : 'GHOST BONUS +3000', 'big', 44);
         if (!MS.bonusLost) G.score += 3000;
-        scene.remove(MS.bell); MS.bell = null; despawnCamp(); advance();
+        const bc = MS.bell.userData.col || 0xe9fffc; scene.remove(MS.bell); MS.bell = null; despawnCamp(); cineBell(bc, advance);
       }
     }
   }
@@ -10615,6 +10766,8 @@ function loop(now) {
     P.ch.anim.update(dt); M.ch.anim.update(dt);
     M.ch.root.rotation.y = -.4; P.ch.root.rotation.y = G.state === 'title' ? -.32 + Math.sin(G.t * .35) * .05 : -.3;
     P.ch.root.position.copy(P.pos); M.ch.root.position.copy(M.pos);
+  } else if (G.state === 'cine') {
+    cineTick(dt);
   } else if (G.state === 'build') {
     if (HOUSE) HOUSE.update(raw); P.ch.anim.update(dt); M.ch.anim.update(dt);
   } else if (G.state === 'over') {
@@ -10926,7 +11079,7 @@ const MP = (() => {
 
 MP.init();
 window.MP = MP;
-window.__G = G; window.__get = () => ({ P, M, enemies }); window.__dbg = { get HOUSE() { return HOUSE; }, get WBA() { return WBA; }, get COOK() { return COOK; }, openCook, eatItem, buildGrill, INV, addItem, takeItem, toggleBag, openBuilder, interactTarget, syncHome, MS, MISSIONS, advance, setFocus, spawnEnemyAt, talk, nextLine, cam, get P() { return P; }, spawnEnemy, moveF, moveE, moveR, awaken, toggleLock, jump, attack, throwStar, startWave, start, showSelect, showLobby, setPause, saveGame, loadGame, enemies, fx, VFX, CYC, parry, perfectParry, startRiposte, RACE, startRace, wallAhead, FLORA, FLORA_IM, CHESTS, openChest, PROPGEO, FXG, slashArc, vfx, FXPAL, jumpFx, dashBurst, launchMode, setFP, SET, allies, colliders, groundH, gy, enterPerch, nearTree, colTop, PROP_SPOTS, BUSHES, gainXP, PROG, setWeapon, WEAPKIT, WEAPONS, drawBow, looseBow, weaponTick, projs, loop, camera, renderer, scene, wmGain, wmLvl, curW, ufo: ufoStart, get UFO() { return UFO; }, MOUNTS, MSAVE, mkMount, rideOn, dismount, whistle, tamed, mountTick, get TAME() { return TAME; }, VILLAGERS, SIDE, villagerTalk, sideJob, sideReady, villagerTick };
+window.__G = G; window.__get = () => ({ P, M, enemies }); window.__dbg = { get HOUSE() { return HOUSE; }, get WBA() { return WBA; }, get COOK() { return COOK; }, openCook, eatItem, buildGrill, INV, addItem, takeItem, toggleBag, openBuilder, interactTarget, syncHome, MS, MISSIONS, advance, setFocus, spawnEnemyAt, talk, nextLine, cam, get P() { return P; }, spawnEnemy, moveF, moveE, moveR, awaken, toggleLock, jump, attack, throwStar, startWave, start, showSelect, showLobby, setPause, saveGame, loadGame, enemies, fx, VFX, CYC, parry, perfectParry, startRiposte, RACE, startRace, wallAhead, FLORA, FLORA_IM, CHESTS, openChest, PROPGEO, FXG, slashArc, vfx, FXPAL, jumpFx, dashBurst, launchMode, setFP, SET, allies, colliders, groundH, gy, enterPerch, nearTree, colTop, PROP_SPOTS, BUSHES, gainXP, PROG, setWeapon, WEAPKIT, WEAPONS, drawBow, looseBow, weaponTick, projs, loop, camera, renderer, scene, wmGain, wmLvl, curW, ufo: ufoStart, get UFO() { return UFO; }, MOUNTS, MSAVE, mkMount, rideOn, dismount, whistle, tamed, mountTick, get TAME() { return TAME; }, VILLAGERS, SIDE, villagerTalk, playCine, cineSkip, cineOpening, cineBoss, cineBell, cineFinale, cineTalkGen, get CINE() { return CINE; }, BOSSES, LINES, MS_: () => MS, updateMissions, sideJob, sideReady, villagerTick };
 })();
 </script>
 <script>/* =====================================================================
