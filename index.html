@@ -5397,13 +5397,18 @@ function house(x, z, ry, o = {}) {
     box: { ry, hw: W / 2 + .12, hd: D / 2 + .12, rl: L, rd: Dz, eave, rise: RH } });
   return g;
 }
+const LANTERN_SPOTS = [];
 function stoneLantern(x, z) {
   const y = gy(x, z), parts = [
     { g: new THREE.CylinderGeometry(.45, .55, .3, 10), m: M4(0, .15, 0) }, { g: new THREE.CylinderGeometry(.16, .2, 1.1, 10), m: M4(0, .85, 0) },
     { g: new THREE.CylinderGeometry(.42, .36, .2, 6), m: M4(0, 1.45, 0) }, { g: new THREE.ConeGeometry(.62, .45, 6), m: M4(0, 2.12, 0) },
     { g: blob(.12, 1, .1), m: M4(0, 2.42, 0) }];
   const m = new THREE.Mesh(merge(parts), wmat(0xb3aec4)); m.position.set(x, y, z); m.castShadow = true; scene.add(m); addInk(m, INK.prop);
-  const light = new THREE.Mesh(new THREE.BoxGeometry(.5, .45, .5), new THREE.MeshBasicMaterial({ color: 0xffd27a })); light.position.set(x, y + 1.78, z); scene.add(light); addInk(light, INK.prop);
+  // the fire box: four stone posts around a warm hearth, with a real flame inside (added once the flame shader exists)
+  const box = new THREE.Mesh(merge([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => ({ g: new THREE.BoxGeometry(.09, .45, .09), m: M4(x + a * .2, y + 1.78, z + b * .2) }))), wmat(0xb3aec4));
+  box.castShadow = true; scene.add(box); addInk(box, INK.prop);
+  const glow = new THREE.Mesh(new THREE.BoxGeometry(.36, .04, .36), new THREE.MeshBasicMaterial({ color: 0xffb347 })); glow.position.set(x, y + 1.57, z); scene.add(glow);
+  LANTERN_SPOTS.push({ x, y, z });
   colliders.push({ x, z, r: .5, h: 2.4, y });
 }
 function fence(x0, z0, x1, z1) {
@@ -5709,12 +5714,16 @@ const FLAME_MAT = new THREE.ShaderMaterial({
     }`,
   side: THREE.DoubleSide
 });
-function makeFlame(size = 1) {
+function makeFlame(size = 1, light = true) {
   const g = new THREE.Group(), geo = new THREE.PlaneGeometry(.75 * size, 1.15 * size); geo.translate(0, .575 * size, 0);
   const m = new THREE.Mesh(geo, FLAME_MAT); m.frustumCulled = false; g.add(m);
-  const l = new THREE.PointLight(0xff9a4a, 1.1, 6 * size); l.position.y = .5 * size; g.add(l);
-  g.userData.light = l;
+  if (light) { const l = new THREE.PointLight(0xff9a4a, 1.1, 6 * size); l.position.y = .5 * size; g.add(l); g.userData.light = l; }
   return g;
+}
+// stone lanterns were placed before the flame shader exists: light them now (no point lights, the flame is the glow)
+for (const s of LANTERN_SPOTS) {
+  const f = makeFlame(.42, false); f.position.set(s.x, s.y + 1.56, s.z); scene.add(f);
+  const f2 = makeFlame(.26, false); f2.position.set(s.x + .06, s.y + 1.57, s.z - .05); scene.add(f2);
 }
 let COOK = null; const GRILLS = (() => { try { return JSON.parse(localStorage.getItem('wb_grills')) || []; } catch (_) { return []; } })();
 function grillMesh(gx, gz) {
@@ -5728,7 +5737,7 @@ function grillMesh(gx, gz) {
   for (let i = 0; i < 9; i++) { const a = i / 9 * TAU; part(new THREE.DodecahedronGeometry(.2, 0), 0x8f8a98, g, [Math.cos(a) * .55, .12, Math.sin(a) * .55], [rand(0, 3), rand(0, 3), 0]); }
   part(new THREE.CylinderGeometry(.42, .42, .03, 18), 0x2c2a30, g, [0, .36, 0]);
   for (let i = -3; i <= 3; i++) part(new THREE.BoxGeometry(.03, .03, .8), 0x3e3b44, g, [i * .11, .39, 0], null, INK.prop);
-  const fire = new THREE.Mesh(new THREE.ConeGeometry(.22, .4, 7), new THREE.MeshBasicMaterial({ color: 0xff8a3a })); fire.position.y = .2; g.add(fire);
+  const fire = makeFlame(.55); fire.position.y = .1; g.add(fire);
   for (let i = 0; i < 4; i++) part(new THREE.CylinderGeometry(.05, .05, .7, 6), 0x6a4528, g, [0, .08, 0], [PI / 2, i * PI / 4, 0]);
   g.position.set(gx, y, gz); scene.add(g); colliders.push({ x: gx, z: gz, r: .7, h: .45 });
   return { x: gx, z: gz, g, fire };
@@ -9197,7 +9206,9 @@ const BRAZIERS = [];
       ...[0, 1, 2].map(i => ({ g: taperTube([[0, 1.1, 0], [Math.cos(i * 2.1) * .55, .5, Math.sin(i * 2.1) * .55], [Math.cos(i * 2.1) * .8, 0, Math.sin(i * 2.1) * .8]], .07, .05, 6, 4) }))]), wmat(0x3a2f2f));
     body.castShadow = true; g.add(body); addInk(body, INK.prop);
     const fire = new THREE.Group(); g.add(fire);
-    for (let i = 0; i < 3; i++) { const f = new THREE.Mesh(new THREE.ConeGeometry(.45 - i * .1, 1.2 + i * .3, 7), i === 2 ? coreMat : fireMat); f.position.y = 1.9 + i * .05; fire.add(f); }
+    const big = makeFlame(1.9); big.position.y = 1.45; fire.add(big);
+    for (let i = 0; i < 3; i++) { const a = i * 2.1 + .4, f = makeFlame(1.05, false); f.position.set(Math.cos(a) * .32, 1.45, Math.sin(a) * .32); fire.add(f); }
+    const coal = new THREE.Mesh(new THREE.CylinderGeometry(.6, .6, .06, 12), new THREE.MeshBasicMaterial({ color: 0xff7a2a })); coal.position.y = 1.5; fire.add(coal);
     colliders.push({ x, z, r: .8, h: 1.6, y });
     BRAZIERS.push({ x, z, g, fire, lit: true });
   }
