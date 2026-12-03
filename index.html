@@ -12523,8 +12523,10 @@ const SFX = (() => {
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     // ambient wind bed: filtered noise whose level and colour drift with gusts
     const src = ac.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
-    windF = ac.createBiquadFilter(); windF.type = 'bandpass'; windF.frequency.value = 420; windF.Q.value = .6;
-    windG = ac.createGain(); windG.gain.value = 0; src.connect(windF); windF.connect(windG); windG.connect(master); src.start();
+    // two lowpass stages: a soft, dark rush of air with no hiss left in it (a single wide bandpass read as speaker static)
+    windF = ac.createBiquadFilter(); windF.type = 'lowpass'; windF.frequency.value = 320; windF.Q.value = .5;
+    const windF2 = ac.createBiquadFilter(); windF2.type = 'lowpass'; windF2.frequency.value = 700; windF2.Q.value = .3;
+    windG = ac.createGain(); windG.gain.value = 0; src.connect(windF); windF.connect(windF2); windF2.connect(windG); windG.connect(master); src.start();
   }
   function noise(dur, f0, f1, q, vol, type = 'bandpass', at = 0) {
     if (!ok()) return; const t = ac.currentTime + at;
@@ -12562,8 +12564,13 @@ const SFX = (() => {
     hurt() { noise(.2, 700, 150, 1, .5, 'lowpass'); tone('square', 200, 90, .15, .08); },
     wind(dt, speed) {
       if (!ok() || !windG) return;
-      const gust = .5 + .5 * Math.sin(G.t * .21) * Math.sin(G.t * .13 + 1), target = (G.state === 'play' ? .05 + .07 * gust : .03) + Math.min(.12, speed * .006);
-      windG.gain.value += (target - windG.gain.value) * Math.min(1, dt * 2); windF.frequency.value = 300 + gust * 500 + speed * 25;
+      // silent outside play; quiet when standing, rises with gusts and with your own speed (dashes, riding, gliding)
+      const gust = .5 + .5 * Math.sin(G.t * .21) * Math.sin(G.t * .13 + 1), sp = Math.min(30, speed);
+      const target = G.state === 'play' ? .012 + .022 * gust + Math.min(.06, sp * .0025) : 0;
+      // ramped, never set per frame: stepping an AudioParam every frame is what made the crackle ("zipper noise")
+      const now = ac.currentTime;
+      windG.gain.setTargetAtTime(target, now, .35);
+      windF.frequency.setTargetAtTime(220 + gust * 160 + sp * 9, now, .5);
     }
   };
 })();
