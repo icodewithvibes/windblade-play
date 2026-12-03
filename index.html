@@ -1960,6 +1960,7 @@ body.wbui #skills{font-size:15px!important}
   ];
   // flora.glb ids (design/environment/biome_bible.md). col/h are only used when flora.glb is not loaded.
   const GRASS = [
+    { id: 'bare', name: 'Bare earth (clears grass)', price: 0, col: 0xc9a876, n: 0 },
     { id: 'grass_zoysia', name: 'Lawn (zoysia)', price: 10, col: 0x7fbf5a, h: .1, n: 26 },
     { id: 'grass_ophiopogon', name: 'Mondo edging', price: 15, col: 0x2f5a3a, h: .16, n: 22 },
     { id: 'gc_moss', name: 'Moss carpet', price: 20, col: 0x6fae4f, h: .06, n: 18 },
@@ -1983,7 +1984,19 @@ body.wbui #skills{font-size:15px!important}
   const GRASS_BY = BY_ID(GRASS), FLOWER_BY = BY_ID(FLOWERS);
 
   // starter shells: the "easy first" path. Free with the plot, then customise.
+  const HILLS = [
+    { id: 'mound', name: 'Small mound', r: 3, h: 1.0, price: 150 },
+    { id: 'hill', name: 'Big hill', r: 4.6, h: 2.2, price: 400 },
+    { id: 'ridge', name: 'Tall knoll', r: 3.6, h: 2.8, price: 500 },
+    { id: 'clear', name: 'Flatten', r: 0, h: 0, price: 0 },
+  ];
+  const HILL_BY = BY_ID(HILLS);
   const STARTERS = {
+    home: { name: 'Your home (5 x 4, furnished)', cells: [], fill: [0, 0, 5, 4, (i, j) => j === 3 ? 'doma' : i >= 3 ? 'tatami' : 'wood'], door: [0, 'h', 2, 4, 'kit_door_koshi'], roof: { style: 'tile', hip: true },
+      parts: [[0, 'v', 3, 0, 'kit_door_shoji'], [0, 'v', 3, 1, 'kit_wall_plaster'], [0, 'v', 3, 2, 'kit_door_shoji']],
+      items: [{ f: 'irori', x: 3, z: 3 }, { f: 'zabuton', x: 3, z: 4.4 }, { f: 'zabuton', x: 1.6, z: 3 }, { f: 'zabuton', x: 4.4, z: 3 }, { f: 'andon', x: .6, z: .6 }, { f: 'andon', x: 9.4, z: .6 },
+        { f: 'tansu', x: 1.6, z: .45 }, { f: 'futon', x: 8.6, z: 2.2, rot: Math.PI / 2 }, { f: 'chabudai', x: 8.8, z: 4.9 }, { f: 'zabuton', x: 8.8, z: 3.9 }, { f: 'katana', x: 8, z: .3 },
+        { f: 'kamado', x: 1.2, z: 7.4 }, { f: 'chest', x: 8.8, z: 7.6 }, { f: 'shelf', x: 3.9, z: .4 }, { f: 'ylantern', x: 3, z: 9.4, k: -1 }, { f: 'planter', x: 7, z: 9.4, k: -1 }] },
     hut: { name: 'Hut (1 room)', cells: [[0, 0, 0, 'wood'], [0, 1, 0, 'wood'], [0, 0, 1, 'tatami'], [0, 1, 1, 'tatami']], door: [0, 'h', 0, 2, 'kit_door_shoji'], roof: { style: 'shingle', hip: false } },
     farm: { name: 'Farmhouse', cells: [], fill: [0, 0, 4, 3, (i) => i === 0 ? 'doma' : i === 3 ? 'tatami' : 'wood'], door: [0, 'h', 0, 3, 'kit_door_itado'], roof: { style: 'thatch', hip: true } },
     town: { name: 'Townhouse (2 storeys)', cells: [], fill: [0, 0, 3, 3, (i, j) => j === 0 ? 'doma' : 'wood'], fill2: [1, 0, 3, 3, () => 'upper'], door: [0, 'h', 1, 3, 'kit_door_koshi'], roof: { style: 'tile', hip: false }, stair: { k: 0, i: 2, j: 1, rot: 0, side: 'r' } },
@@ -2206,6 +2219,7 @@ body.wbui #skills{font-size:15px!important}
     for (const [k, i, j, kind] of S.cells) h.cells[key(k, ox + i, oz + j)] = kind;
     for (const f of [S.fill, S.fill2]) if (f) { const [k, i0, w, d, fn] = f; for (let i = 0; i < w; i++) for (let j = 0; j < d; j++) h.cells[key(k, ox + i0 + i, oz + j)] = fn(i, j); }
     if (S.door) { const [k, t, a, b, p] = S.door; h.walls[key(k, t, ox + a, oz + b)] = p; }
+    if (S.parts) for (const [k, t, a, b, p] of S.parts) h.parts[key(k, t, ox + a, oz + b)] = p;
     if (S.stair) h.stairs.push(Object.assign({}, S.stair, { i: S.stair.i + ox, j: S.stair.j + oz }));
     return h;
   }
@@ -2224,13 +2238,28 @@ body.wbui #skills{font-size:15px!important}
     // ---- state
     let S = { v: 1, active: null, plots: {}, owned: {}, unlocks: {}, t: 0 };
     let H = null, PLOT = null;                 // active house + plot record
+    // custom hills (yard tool): smooth mounds in plot-local metres; the game raises its terrain to match
+    const hillAt = (x, z) => { let y = 0; for (const hl of (H && H.hills) || []) { const d = Math.hypot(x - hl.x, z - hl.z); if (d < hl.r) { const t = 1 - d / hl.r; y += hl.h * t * t * (3 - 2 * t); } } return y; };
+    const nearHill = (cx, cz, pad) => ((H && H.hills) || []).some(hl => Math.hypot(cx - hl.x, cz - hl.z) < hl.r + pad);
+    // house turn: the whole plot (house, yard, grid) spins about its centre in 15 degree steps
+    function applyTurn() {
+      if (!H || !PLOT) return;
+      const base = plotRec({ id: PLOT.id }), c0 = Math.cos(base.ry), s0 = Math.sin(base.ry), hw = H.w, hd = H.d;
+      const Cx = base.x + hw * c0 + hd * s0, Cz = base.z - hw * s0 + hd * c0, ry = base.ry + (H.turn || 0), c = Math.cos(ry), s = Math.sin(ry);
+      PLOT.ry = ry; PLOT.x = Cx - (hw * c + hd * s); PLOT.z = Cz - (-hw * s + hd * c);
+      rootG.position.set(PLOT.x, PLOT.y, PLOT.z); rootG.rotation.y = ry; rootG.updateMatrixWorld(true);
+    }
+    function turnHouse(a) {
+      pushUndo(); const st = PI / 12; H.turn = (Math.round(((H.turn || 0) + a) / st) * st) % TAU; commit();
+      toast('House turned ' + Math.round((((H.turn % TAU) + TAU) % TAU) * 180 / PI) + ' degrees');
+    }
     const rootG = new THREE.Group(); rootG.name = 'wb_home'; scene.add(rootG);
     const houseG = new THREE.Group(), ghostG = new THREE.Group(), gridG = new THREE.Group();
     rootG.add(houseG, ghostG, gridG); gridG.visible = false;
     let records = [];                          // {im, i, m, t, k, n, pe, e}
     let undoS = [], redoS = [];
     const B = { on: false, tool: 'room', sel: null, storey: 0, rot: 0, size: 0, tier: 0, cut: 'auto', hover: null, msg: '', lastCam: null,
-                variant: { wall: 'kit_door_shoji', fence: 'bky_fence_bamboo_2', ground: 'bky_path_stepping_2', grass: 'grass_zoysia', flower: 'flower_lycoris', floor: 'tatami', role: 'roof', swatch: 0, room: 'add' } };
+                variant: { hill: 'mound', wall: 'kit_door_shoji', fence: 'bky_fence_bamboo_2', ground: 'bky_path_stepping_2', grass: 'grass_zoysia', flower: 'flower_lycoris', floor: 'tatami', role: 'roof', swatch: 0, room: 'add' } };
     const cam = { tx: 0, ty: 0, tz: 0, yaw: -.6, pitch: .85, dist: 22, saved: null };
 
     function plotRec(p) { const base = PLOTS[p.id] || {}; return Object.assign({ x: 0, z: 0, ry: 0, w: 8, d: 8, maxW: 12, maxD: 12 }, base, p); }
@@ -2239,6 +2268,7 @@ body.wbui #skills{font-size:15px!important}
       if (!S.plots[PLOT.id]) S.plots[PLOT.id] = emptyHouse(PLOT);
       H = S.plots[PLOT.id]; PLOT.w = H.w; PLOT.d = H.d; S.active = PLOT.id;
       rootG.position.set(PLOT.x, PLOT.y, PLOT.z); rootG.rotation.y = PLOT.ry; rootG.updateMatrixWorld(true);
+      applyTurn();
     }
 
     /* ---------- geometry library */
@@ -2363,6 +2393,7 @@ body.wbui #skills{font-size:15px!important}
     }
     function rebuild() {
       if (!H) return;
+      applyTurn();
       for (const c of houseG.children.slice()) { houseG.remove(c); if (c.isInstancedMesh) c.dispose && c.dispose(); }
       records = [];
       const shell = genHouse(H), list = shell.filter(e => e.t !== 'roofcol').concat(items(), yard());
@@ -2380,7 +2411,7 @@ body.wbui #skills{font-size:15px!important}
       for (const [, grp] of groups) {
         const im = new THREE.InstancedMesh(grp.g, mat(grp.hex, !!grp.g.attributes.color), grp.list.length);
         grp.list.forEach(({ e, col }, i) => {
-          Q.setFromAxisAngle(new V3(0, 1, 0), e.ry); M.compose(new V3(e.x, e.y, e.z), Q, one);
+          Q.setFromAxisAngle(new V3(0, 1, 0), e.ry); M.compose(new V3(e.x, e.y + hillAt(e.x, e.z), e.z), Q, one);
           im.setMatrixAt(i, M); im.setColorAt(i, C.setHex(col));
           records.push({ im, i, m: M.clone(), e });
         });
@@ -2390,6 +2421,7 @@ body.wbui #skills{font-size:15px!important}
       }
       buildFlora();
       buildColliders(shell.concat(items(), yard()));
+      buildDoors(shell); buildLight();
       applyCut(true);
       if (B.on) drawGrid();
       if (o.onChange) o.onChange(H);
@@ -2399,9 +2431,9 @@ body.wbui #skills{font-size:15px!important}
       const per = {};
       const add = (id, x, z, s, col) => (per[id] = per[id] || []).push([x, z, s, col]);
       let seed = 1; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-      for (const ck in H.grass) { const g = GRASS_BY[H.grass[ck]]; if (!g || g.id === 'clear') continue; const [i, j] = ck.split(',').map(Number); seed = (i * 73856093 ^ j * 19349663) >>> 0 || 7;
+      for (const ck in H.grass) { const g = GRASS_BY[H.grass[ck]]; if (!g || g.id === 'clear' || !g.n) continue; const [i, j] = ck.split(',').map(Number); if (H.cells[key(0, i, j)] !== undefined) continue; seed = (i * 73856093 ^ j * 19349663) >>> 0 || 7;
         for (let n = 0; n < g.n; n++) add(g.id, 2 * i + rnd() * 2, 2 * j + rnd() * 2, .8 + rnd() * .4, g.col); }
-      for (const ck in H.flowers) { const f = FLOWER_BY[H.flowers[ck]]; if (!f || f.id === 'clear') continue; const [i, j] = ck.split(',').map(Number); seed = (i * 83492791 ^ j * 2654435) >>> 0 || 9;
+      for (const ck in H.flowers) { const f = FLOWER_BY[H.flowers[ck]]; if (!f || f.id === 'clear') continue; const [i, j] = ck.split(',').map(Number); if (H.cells[key(0, i, j)] !== undefined) continue; seed = (i * 83492791 ^ j * 2654435) >>> 0 || 9;
         for (let n = 0; n < 7; n++) add(f.id, 2 * i + .2 + rnd() * 1.6, 2 * j + .2 + rnd() * 1.6, .8 + rnd() * .4, f.col); }
       const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), C = new THREE.Color();
       for (const id in per) {
@@ -2410,10 +2442,78 @@ body.wbui #skills{font-size:15px!important}
         let geo = F && F.geo, material = F && F.mat;
         if (!geo) { geo = geoCache['flora_' + id] || (geoCache['flora_' + id] = (() => { const g = new THREE.ConeGeometry(id.startsWith('flower') ? .09 : .07, id.startsWith('flower') ? .45 : (meta.h || .2), 4); g.translate(0, (id.startsWith('flower') ? .45 : (meta.h || .2)) / 2, 0); return g; })()); material = mat('flat'); }
         const L = per[id], im = new THREE.InstancedMesh(geo, material, L.length);
-        L.forEach(([x, z, s, col], i) => { Q.setFromAxisAngle(new V3(0, 1, 0), (x * 7.1 + z * 3.3) % TAU); M.compose(new V3(x, 0, z), Q, new V3(s, s, s)); im.setMatrixAt(i, M); if (!F) im.setColorAt(i, C.setHex(col)); });
+        L.forEach(([x, z, s, col], i) => { Q.setFromAxisAngle(new V3(0, 1, 0), (x * 7.1 + z * 3.3) % TAU); M.compose(new V3(x, hillAt(x, z), z), Q, new V3(s, s, s)); im.setMatrixAt(i, M); if (!F) im.setColorAt(i, C.setHex(col)); });
         im.userData.wbHome = true; im.receiveShadow = true; houseG.add(im);
       }
     }
+    // ---- sliding doors: kit_leaf_* panels with recessed pulls (hikite); T opens, closed doors block the doorway
+    const doorG = new THREE.Group(); rootG.add(doorG);
+    const doors = [], leafMats = {};
+    const hikiteGeo = new THREE.CylinderGeometry(.05, .05, .07, 14); hikiteGeo.rotateX(PI / 2);
+    const hikiteRim = new THREE.TorusGeometry(.055, .012, 6, 16);
+    const hexStr = h => typeof h === 'number' ? h.toString(16).padStart(6, '0') : String(h);
+    const leafMat = hex => leafMats[hex] || (leafMats[hex] = toon(parseInt(hex, 16), { flatShading: true }));
+    function buildDoors(shell) {
+      const was = {}; for (const d of doors) was[d.key] = d.open;
+      for (const c of doorG.children.slice()) doorG.remove(c);
+      doors.length = 0;
+      for (const e of shell) {
+        if (e.t !== 'door') continue;
+        const m = /^kit_door_(shoji|itado|koshi)$/.exec(e.p); if (!m) continue;
+        const lp = kit['kit_leaf_' + m[1]]; if (!lp) continue;
+        const g = new THREE.Group(); g.position.set(e.x, e.y, e.z); g.rotation.y = e.ry; doorG.add(g);
+        const leaves = [];
+        for (const sx of [-1, 1]) {
+          const L = new THREE.Group(); L.position.set(sx * .41, 0, sx * .035); g.add(L);
+          for (const [geo, hex] of lp) { const mesh = new THREE.Mesh(geo, leafMat(hexStr(hex))); mesh.castShadow = mesh.receiveShadow = true; L.add(mesh); ink(mesh, INK.prop); }
+          for (const fz of [-1, 1]) {      // a pull on both faces, near the meeting edge
+            const hk = new THREE.Mesh(hikiteGeo, leafMat('241c2c')); hk.position.set(-sx * .32, 1.0, fz * .012); hk.scale.z = .5; L.add(hk);
+            const rim = new THREE.Mesh(hikiteRim, leafMat('d4ac52')); rim.position.set(-sx * .32, 1.0, fz * .03); L.add(rim);
+          }
+          leaves.push({ L, sx });
+        }
+        const k0 = e.e || (e.x.toFixed(2) + ',' + e.z.toFixed(2) + ',' + e.k);
+        const [wx, wz, wry] = toWorld(e.x, e.z, e.ry);
+        const d = { key: k0, g, leaves, open: !!was[k0], t: was[k0] ? 1 : 0, wx, wz, wy: PLOT.y + e.y, k: e.k };
+        d.col = { x: wx, z: wz, y: d.wy, h: d.open ? 0 : 2.7, r: .95, box: { ry: wry, hw: .86, hd: .09, rl: .86, rd: .09, eave: 2.7, rise: 0 }, wbHome: true, door: true };
+        colliders.push(d.col); doors.push(d);
+        for (const { L, sx } of leaves) L.position.x = sx * (.41 + .8 * d.t);
+      }
+    }
+    function tickDoors(dt) {
+      for (const d of doors) {
+        const tg = d.open ? 1 : 0; if (Math.abs(tg - d.t) < 1e-3) continue;
+        d.t += (tg - d.t) * Math.min(1, dt * 9); if (Math.abs(tg - d.t) < .01) d.t = tg;
+        const ease = d.t * d.t * (3 - 2 * d.t);
+        for (const { L, sx } of d.leaves) L.position.x = sx * (.41 + .8 * ease);
+        d.col.h = d.t > .6 ? 0 : 2.7;
+      }
+    }
+    // warm interior light: inside, the sun is blocked and every surface sat in one flat shade band.
+    // A lamp under the ceiling gives the cel shader a real lit/shade split indoors.
+    const homeLight = new THREE.PointLight(0xffd6a0, 0, 12, 1.4); rootG.add(homeLight);
+    function buildLight() {
+      let n = 0, sx = 0, sz = 0, x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+      for (const ck in H.cells) { const [k, i, j] = ck.split(',').map(Number); if (k !== 0) continue; const cx = 2 * i + 1, cz = 2 * j + 1; sx += cx; sz += cz; n++; x0 = Math.min(x0, cx); x1 = Math.max(x1, cx); z0 = Math.min(z0, cz); z1 = Math.max(z1, cz); }
+      if (!n) { homeLight.intensity = 0; return; }
+      homeLight.position.set(sx / n, FL + 2.2, sz / n); homeLight.distance = Math.max(x1 - x0, z1 - z0) * .85 + 6; homeLight.intensity = 1.25;
+    }
+    function toLocal(wx, wz) { const dx = wx - PLOT.x, dz = wz - PLOT.z, c = Math.cos(PLOT.ry), s = Math.sin(PLOT.ry); return [dx * c - dz * s, dx * s + dz * c]; }
+    function inHouse(wx, wz, pad = .5) {
+      if (!H || !PLOT) return false;
+      const [x, z] = toLocal(wx, wz);
+      for (const [ox, oz] of [[0, 0], [pad, 0], [-pad, 0], [0, pad], [0, -pad]]) if (H.cells[key(0, Math.floor((x + ox) / G), Math.floor((z + oz) / G))] !== undefined) return true;
+      return false;
+    }
+    // world grass should not grow here: inside the house, on paths, on bare-earth cells
+    function bareAt(wx, wz) {
+      if (!H || !PLOT) return false;
+      if (inHouse(wx, wz, .5)) return true;
+      const [x, z] = toLocal(wx, wz), ck = key(Math.floor(x / G), Math.floor(z / G));
+      return !!H.ground[ck] || H.grass[ck] === 'bare' || (!!H.grass[ck] && H.grass[ck] !== 'clear');
+    }
+    function hillsWorld() { return ((H && H.hills) || []).map(hl => { const [x, z] = toWorld(hl.x, hl.z, 0); return { x, z, r: hl.r, h: hl.h }; }); }
+    function plotCircle() { if (!PLOT || !H) return null; const [x, z] = toWorld(H.w, H.d, 0); return { x, z, r: Math.hypot(PLOT.maxW, PLOT.maxD) + 1, y: PLOT.y }; }
     function toWorld(x, z, ry) {
       const c = Math.cos(PLOT.ry), s = Math.sin(PLOT.ry);
       return [PLOT.x + x * c + z * s, PLOT.z - x * s + z * c, PLOT.ry + ry];
@@ -2638,7 +2738,7 @@ body.wbui #skills{font-size:15px!important}
         const i = Math.floor(hit.x / G), j = Math.floor(hit.z / G); if (!inPlot(i, j)) return;
         let err = null, cost = 0;
         if (T === 'room') {
-          if (V.room === 'add') { err = occ(k, i, j) ? 'Already a room' : !inHouseZone(i, j) ? 'Keep the outer ring for eaves and fences' : (k > 0 && !occ(k - 1, i, j)) ? 'Upper rooms need a room below' : k >= MAX_STOREY ? 'Three storeys at most' : H.ground[key(i, j)] ? 'Clear the path tile first' : null; cost = ROOM_PRICE[k] || 999; }
+          if (V.room === 'add') { err = occ(k, i, j) ? 'Already a room' : !inHouseZone(i, j) ? 'Keep the outer ring for eaves and fences' : (k > 0 && !occ(k - 1, i, j)) ? 'Upper rooms need a room below' : k >= MAX_STOREY ? 'Three storeys at most' : H.ground[key(i, j)] ? 'Clear the path tile first' : (k === 0 && nearHill(2 * i + 1, 2 * j + 1, 1.4)) ? 'Flatten the hill first' : null; cost = ROOM_PRICE[k] || 999; }
           else { err = !occ(k, i, j) ? 'No room here' : occ(k + 1, i, j) ? 'Remove the room above first' : H.items.some(it => it.k === k && Math.floor(it.x / G) === i && Math.floor(it.z / G) === j) ? 'Move the furniture out first' : H.stairs.some(s => (s.k === k || s.k + 1 === k) && s.i === i && s.j === j) ? 'Remove the stairs first' : null; }
         } else { err = !occ(k, i, j) ? 'Paint floors inside rooms' : k > 0 ? 'Upper floors are planks' : null; cost = (FLOORS[V.floor] || {}).price || 0; }
         ghostBox(2 * i + 1, floorY(k) - (T === 'room' && V.room === 'add' ? .55 : 0), 2 * j + 1, 1.96, 1.96, 0, !err, T === 'room' ? .1 : .05);
@@ -2688,6 +2788,13 @@ body.wbui #skills{font-size:15px!important}
           if (f.span === 2) { if (e.t === 'h') x += 1; else z += 1; }
           if (f.id !== 'none') ghostPiece(f.id, x, 0, z, e.t === 'h' ? 0 : PI / 2, !err); else ghostBox(x, 0, z, e.t === 'h' ? 2 : .2, e.t === 'h' ? .2 : 2, 0, !!H.fences[ek], 1.2);
           B.hover = { T, mode: 'fence', ek, err: f.id === 'none' && !H.fences[ek] ? 'No fence here' : err, cost: f.price };
+        } else if (V2 === 'hill') {
+          const i = Math.floor(hit.x / G), j = Math.floor(hit.z / G), cx = 2 * i + 1, cz = 2 * j + 1, HL = HILL_BY[V.hill || 'mound'];
+          let err = !inPlot(i, j) ? 'Outside your land' : null;
+          if (!err && HL.id !== 'clear') for (const ck in H.cells) { const [k2, a, b] = ck.split(',').map(Number); if (k2 === 0 && Math.hypot(2 * a + 1 - cx, 2 * b + 1 - cz) < HL.r + 1.6) { err = 'Too close to the house'; break; } }
+          if (!err && HL.id === 'clear' && !nearHill(cx, cz, 0)) err = 'No hill here';
+          ghostBox(cx, hillAt(cx, cz), cz, Math.max(2, 2 * HL.r), Math.max(2, 2 * HL.r), 0, !err, .06);
+          B.hover = { T, mode: 'hill', cx, cz, err, cost: HL.price };
         } else {
           const i = Math.floor(hit.x / G), j = Math.floor(hit.z / G);
           const err = !inPlot(i, j) ? 'Outside your land' : occ(0, i, j) ? 'Inside the house' : null;
@@ -2747,6 +2854,12 @@ body.wbui #skills{font-size:15px!important}
           if (alt || V.fence === 'none') { delete H.fences[h.ek]; return commit(); }
           if (!pay(h.cost, FENCE[V.fence].name)) return undoS.pop();
           H.fences[h.ek] = V.fence; return commit();
+        }
+        if (h.mode === 'hill') {
+          H.hills = H.hills || []; const HL = HILL_BY[V.hill || 'mound'];
+          if (alt || HL.id === 'clear') { H.hills = H.hills.filter(hl => Math.hypot(hl.x - h.cx, hl.z - h.cz) >= hl.r); return commit(); }
+          if (!pay(h.cost, HL.name)) return undoS.pop();
+          H.hills.push({ x: h.cx, z: h.cz, r: HL.r, h: HL.h }); return commit();
         }
         const ck = key(h.i, h.j), store = h.mode === 'ground' ? H.ground : h.mode === 'grass' ? H.grass : H.flowers, id = V[h.mode];
         if (alt || id === 'clear') { delete store[ck]; return commit(); }
@@ -2844,7 +2957,19 @@ body.wbui #skills{font-size:15px!important}
       setPlot(o.plot || { id: S.active || 'village_east' });
       return S;
     }
-    function setStarter(id) { pushUndo(); applyStarter(H, id); commit(); }
+    function setStarter(id) {
+      pushUndo(); applyStarter(H, id);
+      const S0 = STARTERS[id], ox = 2 * Math.max(1, Math.floor((H.w - 4) / 2)), oz = 2 * Math.max(1, Math.floor((H.d - 4) / 2));
+      if (S0 && S0.items) {
+        H.items = [];
+        for (const t of S0.items) {
+          if (!FURN[t.f]) continue;
+          const it = { id: 'i' + Math.random().toString(36).slice(2, 8), f: t.f, x: ox + t.x, z: oz + t.z, k: t.k !== undefined ? t.k : 0, rot: t.rot || 0, size: 0, tier: 0 };
+          const bad = validItem(it); if (!bad) H.items.push(it); else if (typeof console !== 'undefined') console.warn('starter item skipped', t.f, bad);
+        }
+      }
+      commit();
+    }
 
     /* ---------- camera (build mode) */
     function placeCam() {
@@ -2930,7 +3055,7 @@ body.wbui #skills{font-size:15px!important}
       const cyc = (list, cur) => list[(list.indexOf(cur) + dir + list.length) % list.length];
       if (T === 'wall') V.wall = cyc(WALLS.map(w => w.id), V.wall);
       else if (T === 'furn') { const ids = Object.keys(FURN); select(cyc(ids, B.sel ? B.sel.f : ids[0])); }
-      else if (T === 'yard') { const m = B.yardMode || 'fence'; const list = m === 'fence' ? FENCES : m === 'ground' ? GROUND : m === 'grass' ? GRASS : FLOWERS; V[m] = cyc(list.map(x => x.id), V[m]); }
+      else if (T === 'yard') { const m = B.yardMode || 'fence'; const list = m === 'fence' ? FENCES : m === 'ground' ? GROUND : m === 'grass' ? GRASS : m === 'hill' ? HILLS : FLOWERS; V[m] = cyc(list.map(x => x.id), V[m]); }
       else if (T === 'floor') V.floor = cyc(Object.keys(FLOORS), V.floor);
       else if (T === 'paint') V.swatch = (V.swatch + dir + ROLES[V.role].sw.length) % ROLES[V.role].sw.length;
       else if (T === 'room') V.room = V.room === 'add' ? 'remove' : 'add';
@@ -3103,6 +3228,7 @@ body.wbui #skills{font-size:15px!important}
           else if (act2 === 'floor') B.variant.floor = v;
           else if (act2 === 'room') B.variant.room = v;
           else if (act2 === 'ymode') B.yardMode = v;
+          else if (act2 === 'turn') turnHouse(+v * PI / 12);
           else if (act2 === 'yitem') B.variant[B.yardMode || 'fence'] = v;
           else if (act2 === 'role') { B.variant.role = v; B.variant.swatch = 0; }
           else if (act2 === 'swatch') B.variant.swatch = +v;
@@ -3138,7 +3264,9 @@ body.wbui #skills{font-size:15px!important}
       q('tools').innerHTML = TOOLS.map((t, n) => `<button data-a="tool" data-v="${t.id}" class="${B.tool === t.id ? 'on' : ''}">${n + 1}  ${t.name}<small>${t.tip}</small></button>`).join('');
       let subs = '', grid = '';
       const V = B.variant;
+      const turnBtns = `<button data-a="turn" data-v="-1">Turn house 15° left</button><button data-a="turn" data-v="1">Turn house 15° right</button>`;
       if (B.tool === 'plans') {
+        subs = turnBtns;
         grid = Object.entries(STARTERS).map(([id, s]) => card('starter', id, 'Starter: ' + s.name, 0, false, '<em>replaces rooms</em>')).join('') +
                blueprints().map((bp, n) => card('bp', n, bp.name, blueprintCost(bp), false, `<em>${2 * bp.w}×${2 * bp.d} m</em>`)).join('') +
                `<button class="card" data-a="bpsave"><b>Save current house as blueprint</b><span>Ctrl+B</span></button>`;
@@ -3158,15 +3286,15 @@ body.wbui #skills{font-size:15px!important}
           return card('furn', id, f.name, f.tiers[0], B.sel && B.sel.f === id, `<em>${own ? 'owned ×' + own : f.tiers.length > 1 ? f.tiers.length + ' tiers' : ''}</em>`); }).join('');
       } else if (B.tool === 'yard') {
         const m = B.yardMode || 'fence';
-        subs = [['fence', 'Fences & gates'], ['ground', 'Paths'], ['grass', 'Grass'], ['flower', 'Flowers']].map(([v, n]) => `<button data-a="ymode" data-v="${v}" class="${m === v ? 'on' : ''}">${n}</button>`).join('') +
+        subs = [['fence', 'Fences & gates'], ['ground', 'Paths'], ['grass', 'Grass / clear'], ['flower', 'Flowers'], ['hill', 'Hills']].map(([v, n]) => `<button data-a="ymode" data-v="${v}" class="${m === v ? 'on' : ''}">${n}</button>`).join('') +
                `<button data-a="tool" data-v="furn">Garden items →</button>`;
-        const list = m === 'fence' ? FENCES : m === 'ground' ? GROUND : m === 'grass' ? GRASS : FLOWERS;
+        const list = m === 'fence' ? FENCES : m === 'ground' ? GROUND : m === 'grass' ? GRASS : m === 'hill' ? HILLS : FLOWERS;
         grid = list.map(x => card('yitem', x.id, x.name, x.price, V[m] === x.id, x.col ? `<i class="sw" style="background:#${x.col.toString(16).padStart(6, '0')}"></i>` : '', !!x.unlock && !S.unlocks.all)).join('');
       } else if (B.tool === 'paint') {
         subs = Object.entries(ROLES).map(([r, R]) => `<button data-a="role" data-v="${r}" class="${V.role === r ? 'on' : ''}">${R.name}</button>`).join('') + ' ' +
                ROOF_STYLES.map(r => `<button data-a="roof" data-v="${r.id}" class="${(r.id === 'hip' ? H.roof.hip : H.roof.style === r.id) ? 'on' : ''}">${r.name}${unlocked(r.id) ? '' : ' ' + fmt(r.price)}</button>`).join('');
         grid = ROLES[V.role].sw.map((hx, n) => card('swatch', n, '#' + hx, unlocked('sw:' + V.role + ':' + n) ? 0 : SWATCH_PRICE(n), V.swatch === n, `<i class="sw" style="background:#${hx}"></i>`)).join('');
-      } else if (B.tool === 'plot') grid = card('none', 0, 'Grow east (+2 m)', H.w < PLOT.maxW ? EXPAND_PRICE(H.d) : null, false, `<em>${H.w}/${PLOT.maxW}</em>`) + card('none', 1, 'Grow south (+2 m)', H.d < PLOT.maxD ? EXPAND_PRICE(H.w) : null, false, `<em>${H.d}/${PLOT.maxD}</em>`);
+      } else if (B.tool === 'plot') subs = turnBtns, grid = card('none', 0, 'Grow east (+2 m)', H.w < PLOT.maxW ? EXPAND_PRICE(H.d) : null, false, `<em>${H.w}/${PLOT.maxW}</em>`) + card('none', 1, 'Grow south (+2 m)', H.d < PLOT.maxD ? EXPAND_PRICE(H.w) : null, false, `<em>${H.d}/${PLOT.maxD}</em>`);
       q('subs').innerHTML = subs; q('grid').innerHTML = grid;
       q('keys').innerHTML = keyHelp();
     }
@@ -3191,6 +3319,9 @@ body.wbui #skills{font-size:15px!important}
 
     /* ---------- public API */
     const api = {
+      tick: tickDoors, inHouse, bareAt, hillsWorld, plotCircle, turnHouse, hillAt, get doors() { return doors; }, get house() { return H; },
+      nearestDoor(wx, wz, maxd = 2) { let best = null, bd = maxd; for (const d of doors) { const dd = Math.hypot(d.wx - wx, d.wz - wz); if (dd < bd) { bd = dd; best = d; } } return best; },
+      toggleDoor(d) { if (d) d.open = !d.open; return d; },
       enterBuild, exitBuild, update, rebuild, save, load, undo, redo, rotate, resizeStep, upgrade, select, setTool, setStorey, setStarter,
       place: () => { computeHover(); act(false); }, remove: removeHovered, copy: copyHovered,
       applySwatch(role, idx, item) { B.variant.role = role; B.variant.swatch = idx; B.hover = { T: 'paint', item: item || null }; act(false); },
@@ -3439,7 +3570,23 @@ function pathDist(x, z) {
   return best;
 }
 const LAKE = { x: 34, z: 168, r: 20 };
+// home plot: the ground under the player's land is levelled (no slope poking through floors) and builder hills rise out of it
+let HOMEFLAT, HILLS = [], GROUND_MAT = null;
+function homeFlat() {
+  const PL = window.WBBuilder && WBBuilder.PLOTS.village_east;
+  if (!PL) return null;
+  const c = Math.cos(PL.ry || 0), s = Math.sin(PL.ry || 0), x = PL.x + PL.w * c + PL.d * s, z = PL.z - PL.w * s + PL.d * c;
+  return { x, z, r: Math.hypot(PL.maxW, PL.maxD) + 1.5, y: gyBase(x, z) };
+}
 function gy(x, z) {
+  let h = gyBase(x, z);
+  if (HOMEFLAT === undefined) HOMEFLAT = homeFlat();
+  if (HOMEFLAT) { const d = Math.hypot(x - HOMEFLAT.x, z - HOMEFLAT.z); if (d < HOMEFLAT.r + 6) h += (HOMEFLAT.y - h) * (1 - sstep(HOMEFLAT.r, HOMEFLAT.r + 6, d)); }
+  for (let i = 0; i < HILLS.length; i++) { const hl = HILLS[i], d = Math.hypot(x - hl.x, z - hl.z); if (d < hl.r) { const t = 1 - d / hl.r; h += hl.h * t * t * (3 - 2 * t); } }
+  return h;
+}
+function gyNoHills(x, z) { const H0 = HILLS; HILLS = []; const h = gy(x, z); HILLS = H0; return h; }
+function gyBase(x, z) {
   const d = Math.hypot(x, z);
   let h = (fbm2(x * .011 + 3.1, z * .011 - 7.3) - .42) * 34 + (fbm2(x * .05, z * .05) - .5) * 2.4;
   h *= sstep(38, 105, d);
@@ -3649,7 +3796,7 @@ function placeInstanced(geo, mat, list, ink = INK.prop, shadow = true) {
   const dirt = new Float32Array(p.count);
   for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); dirt[i] = Math.max(1 - sstep(1.6, 4.6, pathDist(x, z)), 1 - sstep(10, 15, Math.hypot(x, z))); }
   tg.setAttribute('aDirt', new THREE.BufferAttribute(dirt, 1));
-  const gmat = toon(0xffffff, { vertexColors: true, flatShading: false, texS: .5, texA: .2 });
+  const gmat = toon(0xffffff, { vertexColors: true, flatShading: false, texS: .5, texA: .2 }); GROUND_MAT = gmat;
   { const ob = gmat.onBeforeCompile, key = gmat.customProgramCacheKey;
     gmat.customProgramCacheKey = () => key() + 'dirt';
     gmat.onBeforeCompile = sh => { ob(sh);
@@ -3711,7 +3858,7 @@ function addTree(kind, x, z, s = 1) {
   TREE_KINDS[kind].list.push(m); colliders.push({ x, z, r: .55 * s, h: 9, y, tree: kind, perch: y + ({ oak: 3.4, oak2: 3.8, blossom: 3.1, pine: 4.6, char: 3.2 }[kind] || 3.4) * s * .86 });
 }
 // the player's home plot stays free of world props, bushes and trees (grass, r < .4, may still grow there)
-const HOMEPLOT = (() => { const PL = window.WBBuilder && WBBuilder.PLOTS.village_east; return PL ? { x: PL.x + PL.w / 2, z: PL.z + PL.d / 2, r: Math.hypot(PL.maxW, PL.maxD) / 2 + 2.5 } : null; })();
+const HOMEPLOT = (() => { const F = homeFlat(); return F ? { x: F.x, z: F.z, r: F.r + 1 } : null; })();
 const isClear = (x, z, r) => !(HOMEPLOT && r >= .4 && Math.hypot(x - HOMEPLOT.x, z - HOMEPLOT.z) < HOMEPLOT.r + r) && !colliders.some(c => Math.hypot(c.x - x, c.z - z) < c.r + r);
 
 /* ---- houses: stone footing, timber frame, plaster and shoji, curved tiled roof with upturned eaves ---- */
@@ -4005,16 +4152,59 @@ function spawnHomeKit(root) {
 function initHome() {
   if (!window.WBBuilder || !Object.keys(HOMEKIT).length) return;
   try {
-    HOUSE = WBBuilder.create({ THREE, scene, camera, dom: renderer.domElement, gy, colliders, toon, addInk, inkMat, INK, kit: HOMEKIT, flora: FLORA,
+    HOUSE = WBBuilder.create({ THREE, scene, camera, dom: renderer.domElement, gy: gyNoHills, colliders, onChange: () => syncHome(), toon, addInk, inkMat, INK, kit: HOMEKIT, flora: FLORA,
       wallet: { get: () => G.ryo, add: n => { G.ryo += n; $('ryo').textContent = '両 ' + G.ryo.toLocaleString(); saveGame(); } },
       storage: localStorage, plot: { id: 'village_east' }, onExit: () => { G.state = 'play'; document.body.classList.remove('wb-building'); } });
-    HOUSE.load(); HOUSE.rebuild();
+    HOUSE.load();
+    if (!Object.keys(HOUSE.house.cells || {}).length && !localStorage.getItem('wb_home_auto')) { HOUSE.setStarter('home'); localStorage.setItem('wb_home_auto', '1'); }
+    HOUSE.rebuild();
   } catch (err) { console.warn('home builder disabled:', err); HOUSE = null; }
 }
 function homeNear() {
   if (!HOUSE || G.mode === 'trials' || G.mode === 'race') return false;
-  const PL = WBBuilder.PLOTS.village_east, cx = PL.x + PL.w / 2, cz = PL.z + PL.d / 2;
-  return Math.hypot(P.pos.x - cx, P.pos.z - cz) < Math.max(PL.w, PL.d) * .75 + 5;
+  const c = HOUSE.plotCircle(); return !!c && Math.hypot(P.pos.x - c.x, P.pos.z - c.z) < c.r;
+}
+// keep the world in step with the home: raise the terrain for builder hills, hide world grass under floors,
+// paths and bare-earth cells, and lift grass that sits on a hill
+const hillMeshes = [];
+function syncHome() {
+  if (!HOUSE) return;
+  HILLS = HOUSE.hillsWorld();
+  for (const m of hillMeshes) { scene.remove(m); m.geometry.dispose(); } hillMeshes.length = 0;
+  if (GROUND_MAT) for (const hl of HILLS) {
+    const R = hl.r + 1.2, RINGS = 14, SEG = 56, pos = [], col = [], dirt = [], idx = [], C = new THREE.Color(), C2 = new THREE.Color(0x6fb85a);
+    for (let r = 0; r <= RINGS; r++) for (let sg = 0; sg < SEG; sg++) {
+      const rr = R * r / RINGS, a = sg / SEG * TAU, x = hl.x + Math.cos(a) * rr, z = hl.z + Math.sin(a) * rr;
+      pos.push(x, gy(x, z) + .035, z);
+      C.set(0x8fd16a).lerp(C2, sstep(.35, .65, fbm2(x * .03, z * .03))); col.push(C.r, C.g, C.b); dirt.push(0);
+      if (r === 0) { if (sg) continue; }
+    }
+    for (let r = 0; r < RINGS; r++) for (let sg = 0; sg < SEG; sg++) {
+      const a = r * SEG + sg, b = r * SEG + (sg + 1) % SEG, c2 = (r + 1) * SEG + sg, d2 = (r + 1) * SEG + (sg + 1) % SEG;
+      idx.push(a, c2, b, b, c2, d2);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.setAttribute('aDirt', new THREE.Float32BufferAttribute(dirt, 1)); g.setIndex(idx); g.computeVertexNormals();
+    const m = new THREE.Mesh(g, GROUND_MAT); m.receiveShadow = true; scene.add(m); hillMeshes.push(m);
+  }
+  const c = HOUSE.plotCircle(); if (!c) return;
+  const M = new THREE.Matrix4();
+  for (const im of FLORA_IM) {
+    if (!im.userData.home) {          // remember the original matrices of the instances on or near the plot (once)
+      im.userData.home = [];
+      for (let i = 0; i < im.count; i++) { im.getMatrixAt(i, M); const e = M.elements; if (Math.hypot(e[12] - c.x, e[14] - c.z) < c.r + 2) im.userData.home.push({ i, m: M.clone() }); }
+    }
+    if (!im.userData.home.length) continue;
+    for (const { i, m } of im.userData.home) {
+      const e = m.elements, x = e[12], z = e[14];
+      if (HOUSE.bareAt(x, z)) M.makeScale(0, 0, 0);
+      else { M.copy(m); M.elements[13] = gy(x, z) - .02; }
+      im.setMatrixAt(i, M);
+    }
+    im.instanceMatrix.needsUpdate = true;
+    if (im.geometry.boundingSphere) im.geometry.boundingSphere.radius += 0;   // chunk spheres already cover a few metres of lift
+  }
 }
 function openBuilder() {
   if (!HOUSE) return;
@@ -4464,17 +4654,21 @@ function updateCamera(dt) {
   }
   cam.tgt.lerp(want, 1 - Math.exp(-14 * dt));
   const cp = Math.cos(cam.pitch);
-  const dist = G.state === 'title' || G.state === 'select' ? 7 : cam.dist;
+  // indoors at home the orbit shortens so the camera stays inside the rooms instead of fighting the walls
+  cam.inside = (cam.inside || 0) + (((HOUSE && P && G.state === 'play' && HOUSE.inHouse(P.pos.x, P.pos.z, 0)) ? 1 : 0) - (cam.inside || 0)) * (1 - Math.exp(-6 * dt));
+  const dist = G.state === 'title' || G.state === 'select' ? 7 : cam.dist + (Math.min(cam.dist, 3.2) - cam.dist) * cam.inside;
   camera.position.set(cam.tgt.x + Math.sin(cam.yaw) * cp * dist, cam.tgt.y + Math.sin(cam.pitch) * dist, cam.tgt.z + Math.cos(cam.yaw) * cp * dist);
   if (G.state === 'play' && cam.fp < .5) {
-    const from = cam.tgt, to = camera.position, n = 14;
-    const near = colliders.filter(c => c.h > 2.2 && Math.abs(c.x - from.x) < dist + c.r && Math.abs(c.z - from.z) < dist + c.r);
+    const from = cam.tgt, to = camera.position, n = 40;   // fine steps: house walls are only 0.24 m thick
+    // skip anything the player is already under (a roof overhead): it is a ceiling, not a wall between player and camera
+    const near = colliders.filter(c => c.h > 2.2 && Math.abs(c.x - from.x) < dist + c.r && Math.abs(c.z - from.z) < dist + c.r && !(c.box && colTop(c, from.x, from.z) > from.y));
     for (let i = 3; i <= n; i++) {
       const t = i / n, x = from.x + (to.x - from.x) * t, y = from.y + (to.y - from.y) * t, z = from.z + (to.z - from.z) * t;
       if (near.some(c => c.box ? y < colTop(c, x, z) - .1 : y < (c.y || 0) + c.h && Math.hypot(x - c.x, z - c.z) < c.r * .9)) { camera.position.lerpVectors(from, to, Math.max(.15, (i - 1.5) / n)); break; }
     }
   }
   if (cam.fp < .5) { const cg = gy(camera.position.x, camera.position.z) + .6; if (camera.position.y < cg) camera.position.y = cg; }
+  if (cam.inside > .05 && P && cam.fp < .5) { const ceil = P.pos.y + 2.35; if (camera.position.y > ceil) camera.position.y += (ceil - camera.position.y) * cam.inside; }   // stay under the ceiling at home
   if (G.shake > 0) {
     const s = G.shake * .9; G.shake = Math.max(0, G.shake - dt * 2.2);
     camera.position.x += rand(-s, s); camera.position.y += rand(-s, s); camera.position.z += rand(-s, s);
@@ -6096,7 +6290,11 @@ function updatePlayer(dt) {
   P.airHang -= dt;
   P.vel.y -= (P.dashT > 0 ? 0 : P.airHang > 0 ? 5 : 30) * dt;
   if (P.airHang > 0) P.vel.y = Math.max(P.vel.y, -2);
-  P.pos.addScaledVector(P.vel, dt);
+  // sub-stepped horizontal move: a dash covers up to 1.5 m a frame, more than a thin wall is deep, so collide every 0.3 m
+  { const hx = P.vel.x * dt, hz = P.vel.z * dt, nS = Math.min(10, Math.ceil(Math.hypot(hx, hz) / .3));
+    P.pos.y += P.vel.y * dt;
+    if (nS > 1) for (let s = 0; s < nS; s++) { P.pos.x += hx / nS; P.pos.z += hz / nS; collide(P.pos, .45); }
+    else { P.pos.x += hx; P.pos.z += hz; } }
   const pg = groundH(P.pos.x, P.pos.z, P.pos.y);
   if (P.wallRun) { if (P.pos.y < pg) { P.pos.y = pg; endWallRun(); } }
   else if (P.pos.y <= pg || (P.onGround && P.vel.y <= 0 && P.pos.y - pg < .45)) { if (!P.onGround && P.vel.y < -6) SFX.land(-P.vel.y); if (!P.onGround && P.vel.y < -12) puff(P.pos.clone(), 3, .4, dustMat); P.pos.y = pg; P.vel.y = 0; P.onGround = true; P.jumps = 0; P.airHang = 0; }
@@ -7350,6 +7548,7 @@ function interactTarget() {
     ['Finish what you started, child. ' + (s ? s.text + '.' : ''), 'The wind waits for no one, yet it is never late.', 'Sneak when you can. Fight when you must.'][Math.random() * 3 | 0]]]) };
   for (const c of CHESTS) if (!c.open && Math.hypot(c.x - P.pos.x, c.z - P.pos.z) < 2.3) return { label: 'Open the chest', go: () => openChest(c) };
   if (P.perch) return { label: 'Drop down', go: () => leavePerch(false) };
+  if (HOUSE) { const dr = HOUSE.nearestDoor(P.pos.x, P.pos.z, 1.9); if (dr && Math.abs(P.pos.y - dr.wy) < 2) return { label: dr.open ? 'Close the door' : 'Open the door', go: () => { HOUSE.toggleDoor(dr); SFX.chest && SFX.chest(); } }; }
   if (homeNear() && P.onGround) return { label: 'Build your home', go: openBuilder };
   { const t = nearTree(2.2); if (t && P.onGround) return { label: 'Climb into the tree', go: () => enterPerch(t) }; }
   if (s && s.type === 'douse') for (const b of BRAZIERS) if (b.lit && Math.hypot(b.x - P.pos.x, b.z - P.pos.z) < 2.6) return { label: 'Douse the brazier', go: () => douse(b) };
@@ -7899,6 +8098,7 @@ function loop(now) {
     $('reticle').style.display = 'none';
   }
   updateFx(dt); updateVFX(dt);
+  if (HOUSE) HOUSE.tick(dt);
   if (G.state !== 'build') updateCamera(raw);
   if (window.LookDev && LookDev.active) LookDev.render(); else renderer.render(scene, camera);
   if (G.state === 'skills') renderSkillPreview(raw);
@@ -7922,7 +8122,7 @@ loadAssets().then(() => {
   console.error(err);
   const b = $('startBtn'); b.textContent = 'LOAD FAILED'; b.title = String(err);
 });
-window.__G = G; window.__get = () => ({ P, M, enemies }); window.__dbg = { get HOUSE() { return HOUSE; }, openBuilder, MS, MISSIONS, advance, setFocus, spawnEnemyAt, talk, nextLine, cam, get P() { return P; }, spawnEnemy, moveF, moveE, moveR, awaken, toggleLock, jump, attack, throwStar, startWave, start, showSelect, showLobby, setPause, saveGame, loadGame, enemies, fx, VFX, CYC, parry, perfectParry, startRiposte, RACE, startRace, wallAhead, FLORA, FLORA_IM, CHESTS, openChest, PROPGEO, FXG, slashArc, vfx, FXPAL, jumpFx, dashBurst, launchMode, setFP, SET, allies, colliders, groundH, gy, enterPerch, nearTree, colTop, PROP_SPOTS, BUSHES, gainXP, PROG };
+window.__G = G; window.__get = () => ({ P, M, enemies }); window.__dbg = { get HOUSE() { return HOUSE; }, openBuilder, interactTarget, syncHome, MS, MISSIONS, advance, setFocus, spawnEnemyAt, talk, nextLine, cam, get P() { return P; }, spawnEnemy, moveF, moveE, moveR, awaken, toggleLock, jump, attack, throwStar, startWave, start, showSelect, showLobby, setPause, saveGame, loadGame, enemies, fx, VFX, CYC, parry, perfectParry, startRiposte, RACE, startRace, wallAhead, FLORA, FLORA_IM, CHESTS, openChest, PROPGEO, FXG, slashArc, vfx, FXPAL, jumpFx, dashBurst, launchMode, setFP, SET, allies, colliders, groundH, gy, enterPerch, nearTree, colTop, PROP_SPOTS, BUSHES, gainXP, PROG };
 })();
 </script>
 <script>/* =====================================================================
