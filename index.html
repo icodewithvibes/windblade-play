@@ -1335,7 +1335,7 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
       <label>Mouse sensitivity <input type="range" id="setSens" min="0.3" max="2.5" step="0.05"></label>
       <label>Field of view <input type="range" id="setFov" min="45" max="80" step="1"></label>
       <label>Start camera <select id="setCam"><option value="third">Third person</option><option value="first">First person</option></select></label>
-      <label>Graphics <select id="setGfx"><option value="auto">Auto (recommended)</option><option value="high">High</option><option value="med">Balanced</option><option value="low">Performance</option></select></label>
+      <label>Graphics <select id="setGfx"><option value="auto">Auto (recommended)</option><option value="high">High</option><option value="med">Balanced</option><option value="low">Performance</option><option value="min">Lowest (Chromebook)</option></select></label>
       <label>Colour theme <select id="setTheme"><option value="sky">Sky Shrine</option><option value="sumi">Sumi &amp; Gold</option><option value="storm">Storm Indigo</option><option value="lacquer">Crimson Lacquer</option><option value="jade">Jade Temple</option><option value="sakura">Dusk Sakura</option></select></label>
     </div></section>
   </div>
@@ -1354,7 +1354,7 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
       <label>Field of view <input type="range" id="pzFov" min="45" max="80" step="1"></label>
       <label>Invert look <input type="checkbox" id="pzInv"></label>
       <label>Volume <input type="range" id="pzVol" min="0" max="1" step="0.05"></label>
-      <label>Graphics <select id="pzGfx"><option value="auto">Auto</option><option value="high">High</option><option value="med">Balanced</option><option value="low">Performance</option></select></label>
+      <label>Graphics <select id="pzGfx"><option value="auto">Auto</option><option value="high">High</option><option value="med">Balanced</option><option value="low">Performance</option><option value="min">Lowest</option></select></label>
     </div>
     <button data-a="lobby">Quit to lobby</button>
     <p>Progress saves automatically after each objective and chest.</p>
@@ -1497,6 +1497,7 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
 
   /* ------------------------------------------------------------------ quality presets */
   var QUALITY = {
+    min:  { post: false, msaa: 0, levels: 0, shadow: 512, half: 24, ahead: 8, grain: 0, fog: .5 },
     low:  { post: false, msaa: 0, levels: 0, shadow: 1024, half: 30, ahead: 10, grain: 0, fog: .62 },
     med:  { post: true, msaa: 4, levels: 2, shadow: 2048, half: 38, ahead: 14, grain: 0, fog: .9 },
     high: { post: true, msaa: 4, levels: 3, shadow: 4096, half: 46, ahead: 18, grain: 0, fog: 1 }
@@ -4931,20 +4932,27 @@ const PERF = (() => {
   const TIER = {
     high: { dpr: 2, ld: 'high', grass: 999, chars: 999, minScale: .75, dens: 1, near: 1, trees: 1e9, far: 900, scShadow: true },
     med: { dpr: 1.25, ld: 'med', grass: 110, chars: 150, minScale: .7, dens: .8, near: .9, trees: 300, far: 900, scShadow: true },
-    low: { dpr: 1, ld: 'low', grass: 46, chars: 75, minScale: .55, dens: .42, near: .55, trees: 175, far: 245, scShadow: false },
+    low: { dpr: 1, ld: 'low', grass: 46, chars: 75, minScale: .55, dens: .42, near: .55, trees: 175, far: 245, scShadow: false, maxH: 720 },
+    // lowest: for ARM Chromebook GPUs (Mali / PowerVR). ~540p render, no sun shadow-map pass (contact blobs stay),
+    // outlines kept on characters, buildings and near trees only, short haze, sparse far grass, reduced far animation
+    min: { dpr: 1, ld: 'min', grass: 28, chars: 55, minScale: .6, dens: .22, near: .38, trees: 115, far: 190, scShadow: false, maxH: 540, shadows: false, inkSc: false },
   };
-  const P = { gpu, weak, TIER, mode: 'auto', tier: weak ? 'low' : 'high', scale: 1, ema: 16.7, slow: 0, fast: 0, frame: 0, show: false, js: 0 };
+  const veryWeak = /Mali|PowerVR|SwiftShader|llvmpipe|Software|Adreno \(TM\) [3-5]\d\d/i.test(gpu);
+  const startTier = veryWeak ? 'min' : weak ? 'low' : 'high', ORDER = ['high', 'med', 'low', 'min'];
+  const P = { gpu, weak, veryWeak, TIER, mode: 'auto', tier: startTier, scale: 1, ema: 16.7, slow: 0, fast: 0, frame: 0, show: false, js: 0 };
   P.setMode = m => {
     P.mode = TIER[m] || m === 'auto' ? m : 'auto';
-    P.tier = P.mode === 'auto' ? (weak ? 'low' : 'high') : P.mode; P.scale = 1; P.apply();
+    P.tier = P.mode === 'auto' ? startTier : P.mode; P.scale = 1; P.apply();
   };
-  P.ratio = () => Math.max(.5, Math.min(devicePixelRatio || 1, TIER[P.tier].dpr) * P.scale);
+  P.ratio = () => { const T = TIER[P.tier]; let r = Math.min(devicePixelRatio || 1, T.dpr); if (T.maxH) r = Math.min(r, T.maxH / Math.max(1, innerHeight)); return Math.max(.35, r * P.scale); };
   P.apply = () => {
     if (typeof renderer === 'undefined') return;
     renderer.setPixelRatio(P.ratio()); renderer.setSize(innerWidth, innerHeight); if (typeof syncRes === 'function') syncRes();
     if (window.LookDev && LookDev.setQuality) LookDev.setQuality(TIER[P.tier].ld);
     P.grassDist = TIER[P.tier].grass; P.charDist = TIER[P.tier].chars;
     if (typeof SCEN_SH !== 'undefined') for (const m of SCEN_SH) m.castShadow = TIER[P.tier].scShadow;
+    if (typeof INK_SC !== 'undefined') for (const o of INK_SC) o.visible = TIER[P.tier].inkSc !== false;
+    if (typeof sun !== 'undefined' && sun.castShadow !== (TIER[P.tier].shadows !== false)) sun.castShadow = TIER[P.tier].shadows !== false;
     if (typeof grassCull === 'function') grassCull();
     if (typeof camera !== 'undefined' && camera.far !== TIER[P.tier].far) { camera.far = TIER[P.tier].far; camera.updateProjectionMatrix(); }
   };
@@ -4956,16 +4964,18 @@ const PERF = (() => {
     // low tier: the sun's shadow map is redrawn every other frame (it follows the player, so a one-frame lag is invisible)
     if (typeof renderer !== 'undefined') { const lo = P.tier === 'low'; renderer.shadowMap.autoUpdate = !lo; if (lo && P.frame % 2 === 0) renderer.shadowMap.needsUpdate = true; }
     if (P.mode !== 'auto' && P.mode !== P.tier) return;
-    if (P.ema > 23) { P.slow++; P.fast = 0; } else if (P.ema < 15.5) { P.fast++; P.slow = 0; } else { P.slow = Math.max(0, P.slow - 1); P.fast = Math.max(0, P.fast - 1); }
+    if (P.ema > 40) { P.slow += 4; P.fast = 0; }          // well under 25 fps: react within about a second
+    else if (P.ema > 23) { P.slow++; P.fast = 0; } else if (P.ema < 15.5) { P.fast++; P.slow = 0; } else { P.slow = Math.max(0, P.slow - 1); P.fast = Math.max(0, P.fast - 1); }
     const T = TIER[P.tier];
     if (P.slow > 70) {
       P.slow = 0; P.ema = 16.7;
-      if (P.scale > T.minScale + .01) { P.scale = Math.max(T.minScale, P.scale - .1); P.apply(); }
-      else if (P.mode === 'auto' && P.tier !== 'low') { P.tier = P.tier === 'high' ? 'med' : 'low'; P.scale = 1; P.apply(); }
+      if (P.ema > 40 && P.mode === 'auto' && P.tier !== 'min') { P.tier = ORDER[ORDER.indexOf(P.tier) + 1]; P.scale = 1; P.apply(); }
+      else if (P.scale > T.minScale + .01) { P.scale = Math.max(T.minScale, P.scale - .1); P.apply(); }
+      else if (P.mode === 'auto' && P.tier !== 'min') { P.tier = ORDER[ORDER.indexOf(P.tier) + 1]; P.scale = 1; P.apply(); }
     } else if (P.fast > 240) {
       P.fast = 0;
       if (P.scale < 1) { P.scale = Math.min(1, P.scale + .1); P.apply(); }
-      else if (P.mode === 'auto' && !weak && P.tier !== 'high') { P.tier = P.tier === 'low' ? 'med' : 'high'; P.scale = .8; P.apply(); }
+      else if (P.mode === 'auto' && P.tier !== 'high' && (!weak || P.tier === 'min')) { P.tier = ORDER[ORDER.indexOf(P.tier) - 1]; P.scale = .8; P.apply(); }
     }
     if (P.show && P.frame % 15 === 0) {
       let el = document.getElementById('perfHud');
@@ -5412,7 +5422,7 @@ function charCull() {
 }
 function charUncull() { for (const g of _cullHid) g.visible = true; _cullHid.length = 0; }
 const GRASS_CH = [];
-const SCEN_SH = [];      // scenery instancing that casts shadows (dropped on the low tier; trees and characters keep theirs)
+const SCEN_SH = [], INK_SC = [];   // INK_SC: outline hulls on instanced scenery (hidden on the lowest tier)      // scenery instancing that casts shadows (dropped on the low tier; trees and characters keep theirs)
 function shuffle(L) { for (let i = L.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0, t = L[i]; L[i] = L[j]; L[j] = t; } return L; }
 // ground cover: cells beyond the tier's distance are hidden; on med/low the rest is thinned evenly (full density
 // right around the player, easing to ~35% at the edge), so the meadow still reads as full where you are looking
@@ -5513,11 +5523,11 @@ function spawnTrees(root) {
 }
 // chunk LOD + manual frustum cull (ink hulls force frustumCulled=false on instanced meshes)
 const _tFr = new THREE.Frustum(), _tPm = new THREE.Matrix4(), _tSp = new THREE.Sphere();
-const TREE_LOD0 = () => ({ high: 80, med: 50, low: 20 }[PERF.tier] || 80);
+const TREE_LOD0 = () => ({ high: 80, med: 50, low: 20, min: 13 }[PERF.tier] || 80);
 function updateTrees(dt) {
   if (!TREE_CHUNKS.length) return;
   _tPm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); _tFr.setFromProjectionMatrix(_tPm);
-  const cx = camera.position.x, cz = camera.position.z, lod0 = TREE_LOD0(), far = Math.min(FOG.far, PERF.TIER[PERF.tier].trees), ink1 = PERF.tier !== 'low';
+  const cx = camera.position.x, cz = camera.position.z, lod0 = TREE_LOD0(), far = Math.min(FOG.far, PERF.TIER[PERF.tier].trees), ink1 = PERF.tier !== 'low' && PERF.tier !== 'min';
   for (const C of TREE_CHUNKS) {
     const d = Math.hypot(C.x - cx, C.z - cz) - C.r * .7;
     _tSp.center.set(C.x, C.y, C.z); _tSp.radius = C.r;
@@ -5601,7 +5611,7 @@ function placeInstanced(geo, mat, list, ink = INK.prop, shadow = true, cull = fa
     im.castShadow = shadow; im.receiveShadow = true; im.frustumCulled = true; scene.add(im);   // r128 InstancedMesh defaults to never culling
     if (hull) {
       const o = new THREE.InstancedMesh(wrap(hull, new THREE.Sphere(sph.center.clone(), sph.radius + .3)), inkMat(ink, ''), L.length);
-      o.instanceMatrix = im.instanceMatrix; o.raycast = () => {}; o.frustumCulled = true; im.add(o);
+      o.instanceMatrix = im.instanceMatrix; o.raycast = () => {}; o.frustumCulled = true; im.add(o); INK_SC.push(o);
     }
     if (cull) GRASS_CH.push({ im, x: cx, z: cz, r: sph.radius, n: L.length });
     if (shadow) SCEN_SH.push(im);
@@ -6387,6 +6397,14 @@ class Animator {
   // knock the upper body: x = pitch (forward/back), z = roll (side), in radians/sec of spring velocity
   kick(x, z = 0) { const P = this.pert || (this.pert = { x: 0, z: 0, vx: 0, vz: 0, lean: 0, bank: 0 }); P.vx += x; P.vz += z; }
   update(dt) {
+    // weak tiers: characters far from the camera pose every 2nd / 3rd frame (accumulated time, so speed is unchanged)
+    if (PERF.tier === 'low' || PERF.tier === 'min') {
+      const e = this.model.matrixWorld.elements, cp = camera.position, d = Math.hypot(e[12] - cp.x, e[14] - cp.z);
+      const near = PERF.tier === 'min' ? 9 : 14, stride = d < near ? 1 : d < near * 2.2 ? 2 : 3;
+      this._acc = (this._acc || 0) + dt;
+      if (stride > 1 && ((this._fr = (this._fr || 0) + 1) % stride)) return;
+      dt = this._acc; this._acc = 0;
+    }
     this.mixer.update(dt);
     const P = this.pert || (this.pert = { x: 0, z: 0, vx: 0, vz: 0, lean: 0, bank: 0 });
     if (!this.bones) { this.bones = {}; this.model.traverse(o => { if (o.isBone && /^(spine|chest|head|upperarmL|upperarmR)$/.test(o.name)) this.bones[o.name] = o; }); }
