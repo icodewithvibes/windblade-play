@@ -1382,7 +1382,8 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
       <label>Mouse sensitivity <input type="range" id="setSens" min="0.3" max="2.5" step="0.05"></label>
       <label>Field of view <input type="range" id="setFov" min="45" max="80" step="1"></label>
       <label>Start camera <select id="setCam"><option value="third">Third person</option><option value="first">First person</option></select></label>
-      <label>Graphics <select id="setGfx"><option value="auto">Auto (recommended)</option><option value="high">High</option><option value="med">Balanced</option><option value="low">Performance</option><option value="min">Lowest (Chromebook)</option></select></label>
+      <label>Graphics <select id="setGfx"><option value="auto">Auto (recommended)</option><option value="ultra">Ultra</option><option value="high">High</option><option value="med">Balanced</option><option value="low">Performance</option><option value="min">Lowest (Chromebook)</option></select></label>
+      <label class="desk-only">Frame limit <select id="setFps"><option value="0">Uncapped</option><option value="360">360</option><option value="280">280</option><option value="240">240</option><option value="165">165</option><option value="144">144</option><option value="120">120</option><option value="60">60</option></select></label>
       <label>Colour theme <select id="setTheme"><option value="sky">Sky Shrine</option><option value="sumi">Sumi &amp; Gold</option><option value="storm">Storm Indigo</option><option value="lacquer">Crimson Lacquer</option><option value="jade">Jade Temple</option><option value="sakura">Dusk Sakura</option></select></label>
     </div></section>
   </div>
@@ -1401,7 +1402,7 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
       <label>Field of view <input type="range" id="pzFov" min="45" max="80" step="1"></label>
       <label>Invert look <input type="checkbox" id="pzInv"></label>
       <label>Volume <input type="range" id="pzVol" min="0" max="1" step="0.05"></label>
-      <label>Graphics <select id="pzGfx"><option value="auto">Auto</option><option value="high">High</option><option value="med">Balanced</option><option value="low">Performance</option><option value="min">Lowest</option></select></label>
+      <label>Graphics <select id="pzGfx"><option value="auto">Auto</option><option value="ultra">Ultra</option><option value="high">High</option><option value="med">Balanced</option><option value="low">Performance</option><option value="min">Lowest</option></select></label>
     </div>
     <button data-a="lobby">Quit to lobby</button>
     <p>Progress saves automatically after each objective and chest.</p>
@@ -1438,8 +1439,8 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
   <button class="btn" id="swapBtn" style="margin-top:18px;font-size:24px;background:#fff">CHANGE FIGHTER</button>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="a/three.min.05437b54.js"></script>
+<script src="a/GLTFLoader.bb74c52a.js"></script>
 <script>window.__LD_OFF=/[?&]ld=0/.test(location.search);try{if(JSON.parse(localStorage.getItem('wb_settings')||'{}').look===false)window.__LD_OFF=true}catch(e){}</script>
 <script>/* =====================================================================================
  * Windblade look development: colour grade, sky, fog, shadows, bloom (three.js r128)
@@ -1557,7 +1558,8 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
     min:  { post: false, msaa: 0, levels: 0, shadow: 512, half: 24, ahead: 8, grain: 0, fog: .5 },
     low:  { post: false, msaa: 0, levels: 0, shadow: 1024, half: 30, ahead: 10, grain: 0, fog: .62 },
     med:  { post: true, msaa: 4, levels: 2, shadow: 2048, half: 38, ahead: 14, grain: 0, fog: .9 },
-    high: { post: true, msaa: 4, levels: 3, shadow: 4096, half: 46, ahead: 18, grain: 0, fog: 1 }
+    high: { post: true, msaa: 4, levels: 3, shadow: 4096, half: 46, ahead: 18, grain: 0, fog: 1 },
+    ultra: { post: true, msaa: 4, levels: 3, shadow: 6144, half: 54, ahead: 20, grain: 0, fog: 1 }
   };
 
   /* ------------------------------------------------------------------ shared uniforms */
@@ -3593,8 +3595,10 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
       // seam (the deer looked assembled from parts). One merged outline goes round the whole coat instead,
       // small details get a thinner line, and all animal ink thins out with distance (no black-dot hens).
       const small = (SPECIES[id] && SPECIES[id].r < .4);
-      const coats = new Map();
+      const coats = new Map(), b = { root, model };
+      const merged = ctx.skinUnion && !ms.some(o => /tack/.test(o.name + (o.parent ? o.parent.name : ''))) && mergeBody(id, b, ms, small);
       for (const o of ms) {
+        if (merged) { o.castShadow = true; o.receiveShadow = true; continue; }
         o.castShadow = true; o.receiveShadow = true;
         if (/noink/.test(o.name) || /noink/.test((o.parent && o.parent.name) || '')) continue;
         if (o.isSkinnedMesh && /coat/.test(o.name)) { const k = o.parent; if (!coats.has(k)) coats.set(k, []); coats.get(k).push(o); continue; }
@@ -3611,8 +3615,35 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
       for (const [n, c] of Object.entries(a.clips)) {
         const act = mixer.clipAction(c.clip); act.setLoop(c.loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity); act.clampWhenFinished = true; acts[n] = act;
       }
-      return { root, model, mixer, acts, cur: null, name: '' };
+      return Object.assign(b, { mixer, acts, cur: null, name: '' });
     }
+    /* Performance: an animal is 14-18 skinned colour pieces, each drawn with ink and shadow (~40 draws a deer).
+       Living animals show merged meshes instead - one per material kind with colours baked into vertex colours, the
+       coat outline as one hull - on a skeleton holding every bone: same look and animation. The original pieces
+       are kept aside and put back if the animal is sliced (the slicer needs each piece and its colour). */
+    const MERGED = {};
+    function mergeBody(id, b, ms, small) {
+      const parts = ms.filter(o => o.isSkinnedMesh); if (parts.length < 3) return false;
+      const { skel, bi } = ctx.skinUnion(parts), cls = o => (o.material.isMeshBasicMaterial ? 'e_' : (o.userData.pre || 'm_')) + (/noink/.test(o.name + ((o.parent && o.parent.name) || '')) ? '|n' : /coat/.test(o.name) ? '|c' : '|d');
+      let C = MERGED[id];
+      if (!C) {
+        C = MERGED[id] = { geo: {}, hull: null }; const groups = {};
+        for (const o of parts) (groups[cls(o)] = groups[cls(o)] || []).push(o);
+        for (const k in groups) C.geo[k] = ctx.skinMergeGeo(groups[k], bi);
+        const coat = parts.filter(o => cls(o).endsWith('|c')); if (coat.length) C.hull = ctx.skinMergeGeo(coat, bi, false);
+      }
+      const saved = parts.map(o => [o, o.parent]), merged = [];
+      for (const o of parts) o.parent.remove(o);
+      for (const k in C.geo) {
+        const pre = k.slice(0, 2), mat = pre === 'e_' ? new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, skinning: true }) : (MMAT[pre] || (MMAT[pre] = toon(0xffffff, { skinning: true, vertexColors: true, hair: pre === 'h_', texA: .08 })));
+        const sm = ctx.skinMesh(C.geo[k], mat, skel, b.model, 'merged_' + k); merged.push(sm);
+        if (k.endsWith('|d')) addInk(sm, small ? 1.4 : 1.8, 'animalD');
+      }
+      if (C.hull) { const h = ctx.skinMesh(C.hull, merged[0].material, skel, b.model, 'hullsrc'); addInk(h, small ? 2 : 2.8, small ? 'animalS' : 'animal'); b.model.remove(h); if (h.userData.ink) merged.push(h.userData.ink); }
+      b.unmerge = () => { for (const m of merged) m.parent && m.parent.remove(m); for (const [o, p] of saved) p.add(o); b.unmerge = null; };
+      return true;
+    }
+    const MMAT = {};
     function play(b, n, fade = .2, speed = 1) {
       const a = b.acts[n]; if (!a) return;
       a.timeScale = speed;
@@ -3961,7 +3992,7 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
     }
     function slice(A, dir, sw) {
       if (A.cut) return;
-      A.cut = true; A.dead = true; A.b.root.updateMatrixWorld(true);
+      A.cut = true; A.dead = true; if (A.b.unmerge) A.b.unmerge(); A.b.root.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(A.b.model), mid = box.getCenter(new V3());
       let N, c;
       if (sw && sw.F) {
@@ -4987,16 +5018,18 @@ const PERF = (() => {
   const strongGpu = /NVIDIA|GeForce|Radeon|Iris|Apple M|Adreno \(TM\) [7-9]\d\d/i.test(gpu);
   const weak = weakGpu || (!strongGpu && (/CrOS/.test(ua) || mem <= 4) && cores <= 8);
   const TIER = {
+    // ultra (picked by hand, never by Auto): native resolution up to 3x, sharper and wider sun shadows, longer view
+    ultra: { dpr: 3, ld: 'ultra', grass: 999, chars: 999, minScale: .85, dens: 1, near: 1, trees: 1e9, far: 1200, scShadow: true },
     high: { dpr: 2, ld: 'high', grass: 999, chars: 999, minScale: .75, dens: 1, near: 1, trees: 1e9, far: 900, scShadow: true },
     med: { dpr: 1.25, ld: 'med', grass: 110, chars: 150, minScale: .7, dens: .8, near: .9, trees: 300, far: 900, scShadow: true },
-    low: { dpr: 1, ld: 'low', grass: 46, chars: 75, minScale: .55, dens: .42, near: .55, trees: 175, far: 245, scShadow: false, maxH: 720 },
-    // lowest: for ARM Chromebook GPUs (Mali / PowerVR). ~540p render, no sun shadow-map pass (contact blobs stay),
+    low: { dpr: 1, ld: 'low', grass: 46, chars: 75, minScale: .8, dens: .42, near: .55, trees: 175, far: 245, scShadow: false, maxH: 720, lite: true },
+    // lowest: for ARM Chromebook GPUs (Mali / PowerVR). 720p render (never below ~560p: no pixel mush), one-octave grain, no sun shadow-map pass (contact blobs stay),
     // outlines kept on characters, buildings and near trees only, short haze, sparse far grass, reduced far animation
-    min: { dpr: 1, ld: 'min', grass: 28, chars: 55, minScale: .6, dens: .22, near: .38, trees: 115, far: 190, scShadow: false, maxH: 540, shadows: false, inkSc: false },
+    min: { dpr: 1, ld: 'min', grass: 28, chars: 55, minScale: .78, dens: .22, near: .38, trees: 115, far: 190, scShadow: false, maxH: 720, shadows: false, inkSc: false, lite: true },
   };
   const veryWeak = /Mali|PowerVR|SwiftShader|llvmpipe|Software|Adreno \(TM\) [3-5]\d\d/i.test(gpu);
   const startTier = veryWeak ? 'min' : weak ? 'low' : 'high', ORDER = ['high', 'med', 'low', 'min'];
-  const P = { gpu, weak, veryWeak, TIER, mode: 'auto', tier: startTier, scale: 1, ema: 16.7, slow: 0, fast: 0, frame: 0, show: false, js: 0 };
+  const P = { gpu, weak, veryWeak, TIER, lite: !!TIER[startTier].lite, mode: 'auto', tier: startTier, scale: 1, ema: 16.7, slow: 0, fast: 0, frame: 0, show: false, js: 0 };
   P.setMode = m => {
     P.mode = TIER[m] || m === 'auto' ? m : 'auto';
     P.tier = P.mode === 'auto' ? startTier : P.mode; P.scale = 1; P.apply();
@@ -5006,6 +5039,7 @@ const PERF = (() => {
     if (typeof renderer === 'undefined') return;
     renderer.setPixelRatio(P.ratio()); renderer.setSize(innerWidth, innerHeight); if (typeof syncRes === 'function') syncRes();
     if (window.LookDev && LookDev.setQuality) LookDev.setQuality(TIER[P.tier].ld);
+    if (P.lite !== !!TIER[P.tier].lite) { P.lite = !!TIER[P.tier].lite; if (typeof TOONS !== 'undefined') for (const m of TOONS) m.needsUpdate = true; }
     P.grassDist = TIER[P.tier].grass; P.charDist = TIER[P.tier].chars;
     if (typeof SCEN_SH !== 'undefined') for (const m of SCEN_SH) m.castShadow = TIER[P.tier].scShadow;
     if (typeof INK_SC !== 'undefined') for (const o of INK_SC) o.visible = TIER[P.tier].inkSc !== false;
@@ -5018,8 +5052,9 @@ const PERF = (() => {
   P.tick = ms => {
     P.frame++;
     if (ms > 0 && ms < 250) P.ema += (ms - P.ema) * .06;
-    // low tier: the sun's shadow map is redrawn every other frame (it follows the player, so a one-frame lag is invisible)
-    if (typeof renderer !== 'undefined') { const lo = P.tier === 'low'; renderer.shadowMap.autoUpdate = !lo; if (lo && P.frame % 2 === 0) renderer.shadowMap.needsUpdate = true; }
+    // the sun's shadow map is redrawn every other frame on the low tier, and on any tier running above ~90 fps
+    // (it follows the player, so a one-frame lag is invisible) - the shadow pass is a third of all draws
+    if (typeof renderer !== 'undefined') { const lo = P.tier === 'low' || P.ema < 11; renderer.shadowMap.autoUpdate = !lo; if (lo && P.frame % 2 === 0) renderer.shadowMap.needsUpdate = true; }
     if (P.mode !== 'auto' && P.mode !== P.tier) return;
     if (P.ema > 40) { P.slow += 4; P.fast = 0; }          // well under 25 fps: react within about a second
     else if (P.ema > 23) { P.slow++; P.fast = 0; } else if (P.ema < 15.5) { P.fast++; P.slow = 0; } else { P.slow = Math.max(0, P.slow - 1); P.fast = Math.max(0, P.fast - 1); }
@@ -5043,7 +5078,8 @@ const PERF = (() => {
   addEventListener('keydown', e => { if (e.code === 'F8') { P.show = !P.show; const el = document.getElementById('perfHud'); if (el) el.style.display = P.show ? '' : 'none'; } });
   return P;
 })();
-const renderer = new THREE.WebGLRenderer({ antialias: !PERF.weak, powerPreference: 'high-performance' });
+// MSAA: on for every GPU except weak desktop-style ones (tile-based mobile GPUs - Mali, PowerVR, Adreno - resolve it on chip, nearly free)
+const renderer = new THREE.WebGLRenderer({ antialias: !PERF.weak || /Mali|PowerVR|Adreno|Apple/i.test(PERF.gpu), powerPreference: 'high-performance' });
 renderer.setPixelRatio(PERF.ratio());
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
@@ -5095,8 +5131,13 @@ const TEXGLSL = `
   float vn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
     return mix(mix(mix(h31(i), h31(i + vec3(1,0,0)), f.x), mix(h31(i + vec3(0,1,0)), h31(i + vec3(1,1,0)), f.x), f.y),
                mix(mix(h31(i + vec3(0,0,1)), h31(i + vec3(1,0,1)), f.x), mix(h31(i + vec3(0,1,1)), h31(i + vec3(1,1,1)), f.x), f.y), f.z); }
+#ifdef WB_LITE
+  float fbm(vec3 p){ return vn(p * 1.3); }   // light tiers: one octave of the paper grain (the toon + LookDev shaders call fbm 4x per pixel)
+#else
   float fbm(vec3 p){ return vn(p) * .55 + vn(p * 2.1) * .28 + vn(p * 4.3) * .17; }
+#endif
 `;
+const TOONS = [];   // every toon material, so a tier change can switch the light shader variant
 function toon(color, o = {}) {
   const { texS = 3.2, texA = .17, fib = 0, cloth = false, hair = false, sway = 0, ...rest } = o;
   delete rest.flatShading;
@@ -5119,7 +5160,7 @@ function toon(color, o = {}) {
         float h = max(transformed.y, 0.);
         transformed += wd * uSway * h * h;
       }`);
-    sh.fragmentShader = 'uniform float uFocus; uniform vec3 uShade; uniform vec3 uLit; uniform float uCut; uniform float uRim;\n' + TEXGLSL +
+    sh.fragmentShader = (PERF.lite ? '#define WB_LITE' + String.fromCharCode(10) : '') + 'uniform float uFocus; uniform vec3 uShade; uniform vec3 uLit; uniform float uCut; uniform float uRim;\n' + TEXGLSL +
       sh.fragmentShader.replace('#include <tonemapping_fragment>', `
         {
           float baseL = max(dot(diffuseColor.rgb, vec3(.299,.587,.114)), 1e-3);
@@ -5152,8 +5193,9 @@ function toon(color, o = {}) {
         }
         #include <tonemapping_fragment>`);
   };
-  m.customProgramCacheKey = () => 'toon' + (cloth ? 'c' : '') + (hair ? 'h' : '') + (sway ? 's' : '');
+  m.customProgramCacheKey = () => 'toon' + (cloth ? 'c' : '') + (hair ? 'h' : '') + (sway ? 's' : '') + (PERF.lite ? 'L' : '');
   if (window.LookDev && !window.__LD_OFF) LookDev.patchToon(m);
+  TOONS.push(m);
   return m;
 }
 // screen-space ink: constant pixel width that thins with distance; colour is per material key
@@ -5477,6 +5519,19 @@ function charCull() {
     if (d > maxD + r || !_cullFr.intersectsSphere(_cullS)) { g.visible = false; _cullHid.push(g); }
   }
 }
+/* Performance: instanced scenery (grass, flowers, trees, rocks, props) never moves as an object - every placement
+   lives in its instance matrices - yet three.js recomputed ~5000 of their world matrices (and their outline hulls')
+   every frame. Freeze them once after the world is built. */
+const _noMatUpd = function () {};
+function freezeStatic() {
+  let n = 0;
+  for (const o of scene.children) {
+    if (!o.isInstancedMesh || o.userData.live) continue;
+    o.updateMatrixWorld(true);
+    o.traverse(c => { c.matrixAutoUpdate = false; c.updateMatrixWorld = _noMatUpd; n++; });
+  }
+  window.__frozen = n;
+}
 function charUncull() { for (const g of _cullHid) g.visible = true; _cullHid.length = 0; }
 const GRASS_CH = [];
 const SCEN_SH = [], INK_SC = [];   // INK_SC: outline hulls on instanced scenery (hidden on the lowest tier)      // scenery instancing that casts shadows (dropped on the low tier; trees and characters keep theirs)
@@ -5580,7 +5635,7 @@ function spawnTrees(root) {
 }
 // chunk LOD + manual frustum cull (ink hulls force frustumCulled=false on instanced meshes)
 const _tFr = new THREE.Frustum(), _tPm = new THREE.Matrix4(), _tSp = new THREE.Sphere();
-const TREE_LOD0 = () => ({ high: 80, med: 50, low: 20, min: 13 }[PERF.tier] || 80);
+const TREE_LOD0 = () => ({ ultra: 120, high: 80, med: 50, low: 20, min: 13 }[PERF.tier] || 80);
 function updateTrees(dt) {
   if (!TREE_CHUNKS.length) return;
   _tPm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); _tFr.setFromProjectionMatrix(_tPm);
@@ -6283,7 +6338,7 @@ function eatItem(k) {
 function initAnimals() {
   if (!window.WBAnimals || !Object.keys(ANIMODELS).length) return;
   try {
-    WBA = WBAnimals.create({ THREE, scene, gy, toon, addInk, INK, cloneSkinned, models: ANIMODELS, isClear, collide,
+    WBA = WBAnimals.create({ THREE, scene, gy, toon, addInk, INK, cloneSkinned, skinUnion, skinMergeGeo, skinMesh, models: ANIMODELS, isClear, collide,
       inWater: (x, z) => LAKE && Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r * 1.1,
       pop, hurtPlayer: (d, from) => hurtPlayer(d, from, null),
       fxHit: (p, dmg) => { sparks(p, dmg > 12 ? 9 : 5, 1); pop(p.clone().add(new V3(0, .5, 0)), String(dmg), '', 24); },
@@ -6619,7 +6674,81 @@ function cloneSkinned(src) {
   });
   return c;
 }
+/* Performance: a fighter model is ~30 separate skinned parts (one per colour), each drawn with its outline and its
+   shadow - about 90 draw calls per villager or enemy. Non-player characters get their parts merged into one mesh per
+   material kind (skin, cloth, hair, plain, glowing) with the colours baked into vertex colours, on one skeleton that
+   holds every bone: identical look and animation, ~5x fewer draws and scene objects. The player keeps separate parts
+   (first person hides the head, the creator swaps pieces). Merged geometry is cached per model and shared. */
+const CHAR_MERGE = {};
+// every bone used by any of the parts, on one skeleton
+function skinUnion(parts) {
+  const bones = [], inv = [], bi = new Map();
+  for (const o of parts) o.skeleton.bones.forEach((b, j) => { if (!bi.has(b)) { bi.set(b, bones.length); bones.push(b); inv.push(o.skeleton.boneInverses[j]); } });
+  return { skel: new THREE.Skeleton(bones, inv), bi };
+}
+// one geometry from skinned parts: bind matrices baked in (so parts under different nodes merge), skin indices
+// remapped onto the union skeleton, each part's material colour baked into vertex colours
+function skinMergeGeo(L, bi, withColour = true) {
+  let nv = 0, ni = 0;
+  for (const o of L) { nv += o.geometry.attributes.position.count; ni += o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count; }
+  const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), col = withColour ? new Float32Array(nv * 3) : null, sw = new Float32Array(nv * 4), si = new Uint16Array(nv * 4), idx = new Uint32Array(ni);
+  let v0 = 0, i0 = 0; const c = new THREE.Color(), p = new V3(), nm = new THREE.Matrix3();
+  for (const o of L) {
+    const g = o.geometry, P = g.attributes.position, N = g.attributes.normal, K = g.attributes.color, I = g.attributes.skinIndex, Wt = g.attributes.skinWeight, n = P.count;
+    const map = o.skeleton.bones.map(b => bi.get(b)), B = o.bindMatrix; nm.getNormalMatrix(B); if (withColour) c.copy(o.material.color);
+    for (let i = 0; i < n; i++) {
+      const v = v0 + i;
+      p.fromBufferAttribute(P, i).applyMatrix4(B); pos[v * 3] = p.x; pos[v * 3 + 1] = p.y; pos[v * 3 + 2] = p.z;
+      if (N) { p.fromBufferAttribute(N, i).applyMatrix3(nm).normalize(); nor[v * 3] = p.x; nor[v * 3 + 1] = p.y; nor[v * 3 + 2] = p.z; }
+      if (withColour) { col[v * 3] = c.r * (K ? K.getX(i) : 1); col[v * 3 + 1] = c.g * (K ? K.getY(i) : 1); col[v * 3 + 2] = c.b * (K ? K.getZ(i) : 1); }
+      si[v * 4] = map[I.getX(i)]; si[v * 4 + 1] = map[I.getY(i)]; si[v * 4 + 2] = map[I.getZ(i)]; si[v * 4 + 3] = map[I.getW(i)];
+      sw[v * 4] = Wt.getX(i); sw[v * 4 + 1] = Wt.getY(i); sw[v * 4 + 2] = Wt.getZ(i); sw[v * 4 + 3] = Wt.getW(i);
+    }
+    if (g.index) for (let j = 0; j < g.index.count; j++) idx[i0 + j] = g.index.getX(j) + v0; else for (let j = 0; j < n; j++) idx[i0 + j] = v0 + j;
+    i0 += g.index ? g.index.count : n; v0 += n;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  if (withColour) g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
+  g.setIndex(new THREE.BufferAttribute(nv > 65535 ? idx : new Uint16Array(idx), 1)); g.computeBoundingSphere();
+  return g;
+}
+// merged skinned mesh on the union skeleton (bind matrix identity: the parts' own were baked into the geometry)
+function skinMesh(geo, mat, skel, parent, name) {
+  const sm = new THREE.SkinnedMesh(geo, mat); sm.name = name;
+  sm.bind(skel, new THREE.Matrix4()); sm.frustumCulled = false; sm.castShadow = true; sm.receiveShadow = true;
+  parent.add(sm); return sm;
+}
+const isNoInk = o => /noink/.test(o.name) || !!(o.parent && /noink/.test(o.parent.name));
+function mergeCharParts(kind, meshes, inkKey) {
+  const parts = meshes.filter(o => o.isSkinnedMesh && !o.morphTargetInfluences);
+  if (parts.length < 2) { for (const o of meshes) if (!isNoInk(o)) addInk(o, INK.char, inkKey); return meshes.map(o => o.material).filter((m, i, a) => !m.isMeshBasicMaterial && a.indexOf(m) === i); }
+  const { skel, bi } = skinUnion(parts), cls = o => (o.material.isMeshBasicMaterial ? 'e_' : (o.userData.pre || '')) + (isNoInk(o) ? '|n' : '');
+  let C = CHAR_MERGE[kind];
+  if (!C) {
+    C = CHAR_MERGE[kind] = {}; const groups = {};
+    for (const o of parts) (groups[cls(o)] = groups[cls(o)] || []).push(o);
+    for (const key in groups) C[key] = skinMergeGeo(groups[key], bi);
+  }
+  const host = parts[0].parent, mats = [];
+  for (const o of parts) o.parent.remove(o);
+  for (const key in C) {
+    const pre = key.slice(0, 2), m = CHAR_MAT(pre), sm = skinMesh(C[key], m, skel, host, 'merged_' + key);
+    if (!key.endsWith('|n')) addInk(sm, INK.char, inkKey);
+    if (pre !== 'e_') mats.push(m);
+  }
+  for (const o of meshes) if (!parts.includes(o)) { if (!o.material.isMeshBasicMaterial) mats.push(o.material); if (!isNoInk(o)) addInk(o, INK.char, inkKey); }
+  return mats;
+}
+// one material per class and character (enemies flash and glow through their own materials)
+function CHAR_MAT(pre) {
+  return pre === 'e_' ? new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, skinning: true })
+    : pre === 's_' ? toon(0xffffff, { skinning: true, vertexColors: true, texA: .02 })
+    : toon(0xffffff, { vertexColors: true, skinning: true, cloth: pre === 'm_', hair: pre === 'h_' });
+}
 function makeChar(kind, scale = 1, inkKey = '', av = null) {
+  const merge = !av && !/^(p|pv|pt)$/.test(inkKey) && kind !== 'avatar';
   const a = ASSET[kind];
   const root = new THREE.Group(), model = cloneSkinned(a.scene);
   root.add(model); root.scale.setScalar(scale);
@@ -6640,10 +6769,12 @@ function makeChar(kind, scale = 1, inkKey = '', av = null) {
         : toon(col, { flatShading: pre === 'f_', skinning: true, cloth: pre === 'm_', hair: pre === 'h_' });
       if (pre !== 'e_') mats.push(m);
     }
-    o.material = m; o.castShadow = true; o.receiveShadow = true;
+    o.material = m; o.castShadow = true; o.receiveShadow = true; o.userData.pre = pre;
+    if (merge) continue;
     const noInk = /noink/.test(o.name) || (o.parent && /noink/.test(o.parent.name));
     if (!noInk) addInk(o, INK.char, inkKey);
   }
+  if (merge) mats.splice(0, mats.length, ...mergeCharParts(kind, meshes, inkKey));
   const anim = new Animator(model, av ? AVATAR.clips(av.art, model) : a.clips); anim.face = new FaceRig(model);
   if (av) AVATAR.body(root, model, av, scale);
   return { root, model, anim, mats, face: anim.face, av };
@@ -11756,6 +11887,7 @@ function buildLobby() {
   sv.value = SET.sens; fv.value = SET.fov; cv2.value = SET.cam; th.value = SET.theme;
   sv.oninput = () => { SET.sens = +sv.value; saveSet(); }; fv.oninput = () => { SET.fov = +fv.value; saveSet(); };
   cv2.onchange = () => { SET.cam = cv2.value; saveSet(); }; th.onchange = () => { SET.theme = th.value; saveSet(); };
+  { const fx = $('setFps'); if (fx) { fx.closest('label').style.display = window.wbDesktop ? '' : 'none'; fx.value = String(SET.fps || 0); fx.onchange = () => { SET.fps = +fx.value; saveSet(); }; } }
   { const gx = $('setGfx'); if (gx) { gx.value = SET.gfx || 'auto'; gx.onchange = () => { SET.gfx = gx.value; saveSet(); PERF.setMode(SET.gfx); const pg = $('pzGfx'); if (pg) pg.value = SET.gfx; }; } }
 }
 function showLobby() {
@@ -11886,6 +12018,8 @@ function ambient(dt) {
 let last = performance.now();
 function loop(now) {
   requestAnimationFrame(loop);
+  // desktop frame limit (the desktop shell runs without vsync, so the frame rate is otherwise uncapped)
+  if (SET.fps > 0 && now - last < 1000 / SET.fps - .4) return;
   const t0 = performance.now();
   PERF.tick(now - last);
   if (PERF.frame % 10 === 0) grassCull();
@@ -11900,7 +12034,7 @@ function loop(now) {
     updateHud();
   } else if (G.state === 'create') {
     P.ch.anim.update(dt); P.ch.root.position.copy(P.pos); CR.rotS += (CR.rot - CR.rotS) * (1 - Math.exp(-10 * dt)); P.ch.root.rotation.y = CR.rotS;
-  } else if (G.state === 'title' || G.state === 'select' || G.state === 'loading') {
+  } else if ((G.state === 'title' || G.state === 'select' || G.state === 'loading') && P && M) {   // P/M exist once the models have loaded
     P.ch.anim.update(dt); M.ch.anim.update(dt);
     M.ch.root.rotation.y = -.4; P.ch.root.rotation.y = G.state === 'title' ? -.32 + Math.sin(G.t * .35) * .05 : -.3;
     P.ch.root.position.copy(P.pos); M.ch.root.position.copy(M.pos);
@@ -11938,6 +12072,7 @@ loadAssets().then(() => {
   M.ch.anim.play('idle');
   initHome();
   initAnimals(); initCooking(); renderBag();
+  freezeStatic();
   showLobby();
   if (window.WBUI) WBUI.init(); else window.__wbuiPending = true;   // the UI script may parse after assets load
   const b = $('startBtn'); b.disabled = false; b.textContent = 'PLAY';
@@ -12226,7 +12361,7 @@ const MP = (() => {
 
 MP.init();
 window.MP = MP;
-window.__G = G; window.__get = () => ({ P, M, enemies }); window.__dbg = { get HOUSE() { return HOUSE; }, get WBA() { return WBA; }, get COOK() { return COOK; }, openCook, eatItem, buildGrill, INV, addItem, takeItem, toggleBag, openBuilder, interactTarget, syncHome, MS, MISSIONS, advance, setFocus, spawnEnemyAt, talk, nextLine, cam, get P() { return P; }, spawnEnemy, moveF, moveE, moveR, awaken, toggleLock, jump, attack, throwStar, startWave, start, showSelect, showLobby, setPause, saveGame, loadGame, enemies, fx, VFX, CYC, parry, perfectParry, startRiposte, RACE, startRace, wallAhead, FLORA, FLORA_IM, CHESTS, openChest, PROPGEO, FXG, slashArc, vfx, FXPAL, jumpFx, dashBurst, launchMode, setFP, SET, allies, colliders, groundH, gy, enterPerch, nearTree, colTop, PROP_SPOTS, BUSHES, gainXP, PROG, setWeapon, WEAPKIT, WEAPONS, drawBow, looseBow, weaponTick, projs, loop, camera, renderer, scene, wmGain, wmLvl, curW, ufo: ufoStart, get UFO() { return UFO; }, MOUNTS, MSAVE, mkMount, rideOn, dismount, whistle, tamed, mountTick, get TAME() { return TAME; }, VILLAGERS, SIDE, villagerTalk, playCine, cineSkip, get ACT() { return ACT; }, actStartLocal, actEnd, actSetIt, actMsg, BOARD, startFishing, stopFishing, fishKey, get FS() { return FS; }, FISH, sellFish, FISHLOG, cineOpening, cineBoss, cineBell, cineFinale, cineTalkGen, get CINE() { return CINE; }, BOSSES, LINES, MS_: () => MS, updateMissions, sideJob, sideReady, villagerTick, PERF, GRASS_CH, get TREES() { return TREES; }, TREE_CHUNKS, AVATAR, CR, openCreator, closeCreator, crTab, crRandom, setFighter };
+window.__G = G; window.__get = () => ({ P, M, enemies }); window.__dbg = { PERF, SET, renderer, scene, camera, get FLORA_IM() { return FLORA_IM; }, TREES, GRASS_CH, TREE_CHUNKS, INK_SC, SCEN_SH, get RES() { return RES; }, get HOUSE() { return HOUSE; }, get WBA() { return WBA; }, get COOK() { return COOK; }, openCook, eatItem, buildGrill, INV, addItem, takeItem, toggleBag, openBuilder, interactTarget, syncHome, MS, MISSIONS, advance, setFocus, spawnEnemyAt, talk, nextLine, cam, get P() { return P; }, spawnEnemy, moveF, moveE, moveR, awaken, toggleLock, jump, attack, throwStar, startWave, start, showSelect, showLobby, setPause, saveGame, loadGame, enemies, fx, VFX, CYC, parry, perfectParry, startRiposte, RACE, startRace, wallAhead, FLORA, FLORA_IM, CHESTS, openChest, PROPGEO, FXG, slashArc, vfx, FXPAL, jumpFx, dashBurst, launchMode, setFP, SET, allies, colliders, groundH, gy, enterPerch, nearTree, colTop, PROP_SPOTS, BUSHES, gainXP, PROG, setWeapon, WEAPKIT, WEAPONS, drawBow, looseBow, weaponTick, projs, loop, camera, renderer, scene, wmGain, wmLvl, curW, ufo: ufoStart, get UFO() { return UFO; }, MOUNTS, MSAVE, mkMount, rideOn, dismount, whistle, tamed, mountTick, get TAME() { return TAME; }, VILLAGERS, SIDE, villagerTalk, playCine, cineSkip, get ACT() { return ACT; }, actStartLocal, actEnd, actSetIt, actMsg, BOARD, startFishing, stopFishing, fishKey, get FS() { return FS; }, FISH, sellFish, FISHLOG, cineOpening, cineBoss, cineBell, cineFinale, cineTalkGen, get CINE() { return CINE; }, BOSSES, LINES, MS_: () => MS, updateMissions, sideJob, sideReady, villagerTick, PERF, GRASS_CH, get TREES() { return TREES; }, TREE_CHUNKS, AVATAR, CR, openCreator, closeCreator, crTab, crRandom, setFighter };
 })();
 </script>
 <script>/* =====================================================================
