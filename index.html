@@ -6348,6 +6348,16 @@ function fpShowArms(show) {
 }
 const fpActing = () => P.atk > 0 || !!P.special || P.throwT > 0 || P.swim || P.hurtT > 0 || (P.ch.anim.name && /^(atk|kick|throw|seal|cast|charge|spin|combo|finisher)/.test(P.ch.anim.name));
 function updateCamera(dt) {
+  // safety net: a NaN anywhere (bad dt, divide by zero in a move) would blank the screen for good
+  if (P) {
+    const pf = Number.isFinite(P.pos.x + P.pos.y + P.pos.z);
+    if (!pf) { const g = updateCamera.goodP || new V3(0, 0, -26); P.pos.copy(g); P.vel.set(0, 0, 0); P.special = null; }
+    else (updateCamera.goodP || (updateCamera.goodP = new V3())).copy(P.pos);
+    if (!Number.isFinite(camera.position.x + camera.position.y + camera.position.z) || !Number.isFinite(cam.yaw) || !Number.isFinite(cam.pitch)) {
+      cam.yaw = Number.isFinite(cam.yaw) ? cam.yaw : P.facing + PI; cam.pitch = Number.isFinite(cam.pitch) ? cam.pitch : .3;
+      camera.position.set(P.pos.x, P.pos.y + 3, P.pos.z - 6); camera.quaternion.set(0, 0, 0, 1);
+    }
+  }
   if (G.state === 'title' && P) {
     // lobby: the fighter stands on the right third of the frame, softly breathing camera
     const b = Math.sin(G.t * .5) * .06;
@@ -6530,9 +6540,13 @@ function toScreen(p, el) {
   el.style.display = tmpV.z > 1 ? 'none' : 'block';
   el.style.left = (tmpV.x + 1) / 2 * innerWidth + 'px'; el.style.top = (1 - tmpV.y) / 2 * innerHeight + 'px';
 }
+// game-clock timer: pauses with the game, unlike setTimeout
+function later(sec, fn) { addFx({ type: 'call', life: sec, max: sec, fn }); }
 function updateFx(dt) {
   for (let i = fx.length - 1; i >= 0; i--) {
-    const f = fx[i]; f.life -= dt; const t = clamp(f.life / f.max, 0, 1);
+    const f = fx[i];
+    if (f.type === 'call') { if (G.state === 'play') f.life -= dt; if (f.life <= 0) { fx.splice(i, 1); try { f.fn(); } catch (err) { console.warn(err); } } continue; }
+    f.life -= dt; const t = clamp(f.life / f.max, 0, 1);
     if (f.type === 'lid') { f.lid.rotation.x = -(1 - t) * (1 - t) * 1.9 - (1 - t) * .2; if (f.life <= 0) { f.lid.rotation.x = -2.1; fx.splice(i, 1); } continue; }
     if (f.type === 'spark') { f.mesh.position.addScaledVector(f.vel, dt); f.vel.multiplyScalar(.9); f.mesh.scale.setScalar(t * 1.3); f.mesh.rotation.x += dt * 10; }
     else if (f.type === 'line') { f.mesh.position.addScaledVector(f.vel, dt); f.mesh.scale.set(t, 1 + (1 - t) * 1.5, t); }
@@ -7204,7 +7218,7 @@ function meleeHit(src, facing, idx, dmg, range, onHit, who = 'p') {
       } else if (idx === 2 && (fin === 'launch' || !fin)) {
         kb = 2.5; up = 15; P.chaseT = 1; P.chaseTarget = e;
         pop(chest(e).add(new V3(0, 1, 0)), 'LAUNCH!', 'big', 40, '#7ff3ea');
-        setTimeout(() => cloneAssault(e), 260);
+        later(.26, () => cloneAssault(e));
       } else if (idx === 2 && fin === 'sweep') { kb = 3; up = 5; e.stagger = Math.max(e.stagger, 1.3); pop(chest(e).add(new V3(0, 1, 0)), 'SWEEP!', 'big', 36, '#ffd23f'); }
       else if (idx === 2 && fin === 'blast') { kb = 16; up = 5; pop(chest(e).add(new V3(0, 1, 0)), 'BLAST!', 'big', 40, '#ff9a3c'); }
     } else if (idx === 2) { kb = 13; up = 7; }
@@ -9559,13 +9573,13 @@ const MOUNT_KINDS = {
   horse:   { name: 'Horse', gallop: 12, trot: 5, fear: 9, sneakFear: 1.6, tame: 3, jump: 10 },
   unicorn: { name: 'Moonmane', gallop: 14.5, trot: 5.5, fear: 15, sneakFear: 2, tame: 5, jump: 11, heal: 3 },
   pegasus: { name: 'Skyfeather', gallop: 13, trot: 5.5, fear: 17, sneakFear: 2.2, tame: 6, jump: 11, fly: true, air: 15 },
-  kitewyrm3: { name: 'Galeback', gallop: 8, trot: 4, fear: 20, sneakFear: 2.6, tame: 8, jump: 12, fly: true, air: 22, dragon: true },
+  kitewyrm3: { name: 'Galeback', gallop: 4.5, trot: 2.5, fear: 20, sneakFear: 2.6, tame: 8, jump: 12, fly: true, air: 22, dragon: true },
 };
 const MSAVE = (() => { try { return Object.assign({ owned: [], cur: null, q: 0 }, JSON.parse(localStorage.getItem('wb_mounts')) || {}); } catch (_) { return { owned: [], cur: null, q: 0 }; } })();
 const saveMounts = () => { try { localStorage.setItem('wb_mounts', JSON.stringify(MSAVE)); } catch (_) {} };
 const MOUNTS = [];          // every horse-like creature in the world (wild and owned)
 let TAME = null;
-function mkMount(kind, x, z, owned) {
+function mkMount(kind, x, z, owned, noList) {
   if (!WBA || !WBA.makeBody || !ANIMODELS[kind]) return null;
   const b = WBA.makeBody(kind);
   b.root.position.set(x, gy(x, z), z); b.root.rotation.y = rand(0, TAU); scene.add(b.root);
@@ -9575,7 +9589,7 @@ function mkMount(kind, x, z, owned) {
   if (A.tack && !owned && (kind === 'horse' || A.MK.dragon)) A.tack.visible = false;      // wild horses go bareback
   if (kind === 'unicorn' || kind === 'pegasus') b.model.traverse(o => { if (o.isMesh && !o.userData.isInk && /tack/.test(o.name + (o.parent ? o.parent.name : ''))) { o.material = o.material.clone(); o.material.side = THREE.DoubleSide; } });   // thin feathers: both faces
   WBA.play(b, 'idle', 0);
-  MOUNTS.push(A);
+  if (!noList) MOUNTS.push(A);
   return A;
 }
 function spawnMounts() {
@@ -9666,7 +9680,7 @@ function mountGait(A, sp, dt) {
   if (A.MK.dragon) {
     if (A.breathT > 0) { A.breathT -= dt; WBA.play(A.b, 'breath', .12, 1); }
     else if (air) WBA.play(A.b, P.mount === A && P.vel.y < -1.5 ? 'glide' : 'fly', .3, 1.2);
-    else if (sp > .2) WBA.play(A.b, 'walk', .25, Math.max(.8, Math.min(6, sp / .61 * .5)));
+    else if (sp > .2) WBA.play(A.b, 'walk', .25, Math.max(.8, Math.min(8, sp / .61 * .95)));
     else WBA.play(A.b, 'idle', .35, 1);
     A.b.mixer.update(dt); return;
   }
@@ -9696,26 +9710,29 @@ function mountGait(A, sp, dt) {
     }
   }
 }
-function dragonBreath(A) {
-  A.breathT = 1.3; G.shake = Math.max(G.shake, .25);
-  const f = new V3(Math.sin(P.facing), 0, Math.cos(P.facing));
-  const head = P.pos.clone().add(new V3(0, 2.2, 0)).addScaledVector(f, 2.2);
-  for (let k = 0; k < 4; k++) setTimeout(() => {
+function dragonBreath(A) { A.breathT = 1.3; A.breathK = 0; G.shake = Math.max(G.shake, .25); }
+// fire on the game clock (pauses, hit-stop and slow-mo all apply): four puffs during the breath clip's emit window
+function dragonBreathTick(A) {
+  const t = 1.3 - A.breathT;
+  while ((A.breathK || 0) < 4 && t >= .45 + A.breathK * .15) {
+    A.breathK++;
+    const f = new V3(Math.sin(P.facing), 0, Math.cos(P.facing));
+    const head = P.pos.clone().add(new V3(0, 2.2, 0)).addScaledVector(f, 2.2);
     for (let i = 0; i < 9; i++) { const m = new THREE.Mesh(sparkGeo, sparkMats[[1, 3, 4][i % 3]]); m.position.copy(head);
       const v = f.clone().multiplyScalar(rand(16, 24)).add(new V3(rand(-3, 3), rand(-4, 1), rand(-3, 3)));
       addFx({ mesh: m, type: 'spark', vel: v, life: .55, max: .55 }); }
     meleeHit(head.clone().addScaledVector(f, 2), P.facing, 2, 22, 7.5, () => {});
-  }, 450 + k * 150);
+  }
 }
 let MT_hip = null;
-function restLegs() { for (const n of ['thighL', 'thighR', 'shinL', 'shinR']) { const b = P.ch.model.getObjectByName(n); if (b && b.userData.restQ) b.quaternion.copy(b.userData.restQ); } }
-function riderPose() {
+function restLegs(ch = P.ch) { for (const n of ['thighL', 'thighR', 'shinL', 'shinR']) { const b = ch.model.getObjectByName(n); if (b && b.userData.restQ) b.quaternion.copy(b.userData.restQ); } }
+function riderPose(ch = P.ch) {
   // straddle: thighs forward and apart, shins hanging back along the barrel
-  const root = P.ch.root;
+  const root = ch.root;
   root.updateMatrixWorld(true);
   const up = new V3(0, 1, 0), right = new V3(1, 0, 0).applyQuaternion(root.quaternion), fwd = new V3(0, 0, 1).applyQuaternion(root.quaternion);
   for (const [n, fA, sA] of [['thighL', -.95, .5], ['thighR', -.95, -.5], ['shinL', 1.05, 0], ['shinR', 1.05, 0]]) {
-    const b = P.ch.model.getObjectByName(n); if (!b) continue;
+    const b = ch.model.getObjectByName(n); if (!b) continue;
     if (!b.userData.restQ) b.userData.restQ = b.quaternion.clone();
     const qp = b.parent.getWorldQuaternion(new THREE.Quaternion()).invert();
     const q = new THREE.Quaternion().setFromAxisAngle(right.clone().applyQuaternion(qp).normalize(), fA)
@@ -9788,6 +9805,7 @@ function mountTick(dt) {
     if (A.MK.fly && !P.onGround && key('Space') && P.vel.y < -2.2) P.vel.y = -2.2;          // glide
     if (A.MK.heal && sp > .5) P.hp = Math.min(P.maxHp, P.hp + A.MK.heal * dt);
     if (A.MK.dragon && P.atk > 0 && !(A.breathT > 0)) dragonBreath(A);
+    if (A.breathT > 0) dragonBreathTick(A);
     mountGait(A, sp, dt);
     // rider: lifted onto the back, straddling
     if (MT_hip === null) { const t = P.ch.model.getObjectByName('thighL'); MT_hip = t ? t.getWorldPosition(new V3()).y - P.pos.y : .95; }
@@ -10526,7 +10544,7 @@ const MP = (() => {
   // ---------- remote players
   function remote(id, m) {
     let r = R.get(id);
-    if (r && r.kind !== m.k) { scene.remove(r.ch.root); R.delete(id); r = null; }
+    if (r && r.kind !== m.k) { scene.remove(r.ch.root); if (r.mt) scene.remove(r.mt.b.root); R.delete(id); r = null; }
     if (!r) {
       if (!ASSET[m.k]) return null;
       const ch = makeChar(m.k, 1, 'p'); scene.add(ch.root);
@@ -10543,9 +10561,13 @@ const MP = (() => {
     if (m.n !== r.name) { r.name = m.n; if (r.tag) r.ch.root.remove(r.tag); r.tag = tag(m.n || 'Friend'); r.ch.root.add(r.tag); partyUI(); }
     if (m.a && m.a !== r.ch.anim.name && r.ch.anim.acts[m.a]) r.ch.anim.play(m.a, { fade: .12 });
     if ((m.w || 'fists') !== r.ch.wpnId) attachWeapon(r.ch, m.w || 'fists');
+    if ((m.mt || 0) !== (r.mt ? r.mt.kind : 0)) {
+      if (r.mt) { scene.remove(r.mt.b.root); r.mt = null; r.ch.model.position.y = 0; restLegs(r.ch); }
+      if (m.mt && typeof mkMount === 'function') { r.mt = mkMount(m.mt, r.pos.x, r.pos.z, true, true); if (r.mt) { r.mt.state = 'ridden'; if (r.mt.tack) r.mt.tack.visible = true; } }
+    }
     if ((m.h || null) !== r.held) { if (r.heldMesh) r.ch.root.remove(r.heldMesh); r.held = m.h || null; r.heldMesh = r.held ? mealMesh(r.held) : null; if (r.heldMesh) { r.heldMesh.position.set(0, 1.08, .4); r.ch.root.add(r.heldMesh); } }
   }
-  function drop(id) { const r = R.get(id); if (!r) return; scene.remove(r.ch.root); R.delete(id); pop(r.pos.clone().add(new V3(0, 2.6, 0)), (r.name || 'Friend') + ' left', '', 24, '#c9c4ff'); partyUI(); }
+  function drop(id) { const r = R.get(id); if (!r) return; scene.remove(r.ch.root); if (r.mt) scene.remove(r.mt.b.root); R.delete(id); pop(r.pos.clone().add(new V3(0, 2.6, 0)), (r.name || 'Friend') + ' left', '', 24, '#c9c4ff'); partyUI(); }
 
   // ---------- local held meal
   function setHeld(k) {
@@ -10678,10 +10700,17 @@ const MP = (() => {
     if (G.state === 'play') sitPose();
     for (const r of R.values()) {
       if (now() - r.t > 8) { drop(r.id); continue; }
-      const k = 1 - Math.exp(-dt * 12);
+      const k = 1 - Math.exp(-dt * 12), lx = r.pos.x, lz = r.pos.z;
       if (r.pos.distanceTo(r.tp) > 8) r.pos.copy(r.tp); else r.pos.lerp(r.tp, k);
       r.yaw = lerpAngle(r.yaw, r.yawT ?? r.yaw, k); r.facing = r.yaw; r.ch.root.rotation.y = r.yaw;
       r.ch.anim.update(dt);
+      if (r.mt) {      // a friend on horseback (or wing): their mount rides under them
+        const A = r.mt, sp = dt > 0 ? Math.hypot(r.pos.x - lx, r.pos.z - lz) / dt : 0;
+        r.mspd = (r.mspd || 0) + (sp - (r.mspd || 0)) * Math.min(1, dt * 6);
+        A.pos.copy(r.pos); A.b.root.rotation.y = r.yaw; A.fly = A.MK.fly && r.pos.y - gy(r.pos.x, r.pos.z) > 1 ? 1 : 0;
+        mountGait(A, r.mspd, dt);
+        r.ch.model.position.y = (ANIMODELS[A.kind].meta.seat_height || 1.68) - (MT_hip ?? .95) + .06; riderPose(r.ch);
+      }
     }
     if (!online()) return;
     sendT -= dt;
@@ -10689,7 +10718,7 @@ const MP = (() => {
       sendT = 1 / 15;
       const p = P.pos;
       net().send({ t: 'st', k: P.kind, n: myName(), p: [+p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2)], y: +P.facing.toFixed(3), a: P.ch.anim.name, hp: Math.round(P.hp), mh: P.maxHp,
-        h: P.held || 0, w: P.weapon || 'fists', s: P.sit ? 1 : 0, d: G.state === 'over' ? 1 : 0, sp: S.spar ? 1 : 0 });
+        h: P.held || 0, w: P.weapon || 'fists', s: P.sit ? 1 : 0, d: G.state === 'over' ? 1 : 0, sp: S.spar ? 1 : 0, mt: P.mount ? P.mount.kind : 0 });
     }
   }
 
@@ -10745,7 +10774,7 @@ const MP = (() => {
     net().on('error', e => { if (panel) panel.querySelector('.mp-err').textContent = e.message || String(e.type || e); });
     partyUI();
   }
-  return { init, tick, key, interact, interactLate, onAttack, onEat, togglePanel, R, S, drops, setHeld, mealMesh, get online() { return online(); } };
+  return { _msg: onMsg, init, tick, key, interact, interactLate, onAttack, onEat, togglePanel, R, S, drops, setHeld, mealMesh, get online() { return online(); } };
 })();
 
 MP.init();
@@ -10991,7 +11020,7 @@ function buildLobby() {
       <span class="rew">${use('wb-coin')}${b.reward.toLocaleString()} 両</span></div><span class="timer">${b.hours}H LEFT</span></div></div>`);
   { const bs = T.querySelector('.wbui-board .hd svg'); if (bs) bs.style.cssText = 'width:20px;height:20px'; }
   // party strip
-  T.insertAdjacentHTML('beforeend', `<div class="wbui-party" id="wbuiParty"><span class="lbl">PARTY</span><div class="sock me" title="You"></div><div class="sock empty" title="Invite (online coming)"></div><div class="sock empty" title="Invite (online coming)"></div></div>`);
+  T.insertAdjacentHTML('beforeend', `<div class="wbui-party" id="wbuiParty"><span class="lbl">PARTY</span><div class="sock me" title="You"></div><div class="sock empty" title="Invite a friend: Duel → Online"></div><div class="sock empty" title="Invite a friend: Duel → Online"></div></div>`);
   // mode plates: ribbon tail, shine, lock
   for (const m of T.querySelectorAll('.mode')) {
     m.insertAdjacentHTML('beforeend', `<span class="wbui-shine"></span><svg class="wbui-tail" viewBox="0 0 70 34"><path d="M0 6C20 2 40 12 70 4L58 17 70 30C40 22 20 32 0 28Z" fill="#d23f2e" stroke="#6a120a" stroke-width="1"/></svg>`);
