@@ -302,6 +302,24 @@
   #stashPanel .st-help{margin-top:10px;font:600 13px system-ui;color:#9fb0c8}
   #restFade{position:fixed;inset:0;z-index:70;background:#05070f;opacity:0;pointer-events:none;transition:opacity .8s;display:flex;align-items:center;justify-content:center}
   #restFade.on{opacity:1}
+  #fishUi{position:fixed;inset:0;pointer-events:none;z-index:55;display:none}
+  #fishUi.on{display:block}
+  #fishUi .tip{position:absolute;left:50%;bottom:120px;transform:translateX(-50%);color:#fff;font:700 15px system-ui;text-shadow:0 2px 6px #000;white-space:nowrap}
+  #fishUi .tip b{background:#fff;color:#1a1426;border-radius:4px;padding:1px 6px}
+  #fishUi .col,#fishUi .prog{position:absolute;top:50%;transform:translateY(-50%);height:min(300px, 52vh);display:none;border-radius:10px;overflow:hidden}
+  #fishUi.reel .col,#fishUi.reel .prog{display:block}
+  #fishUi .col{left:calc(50% + min(240px, 24vw));width:44px;background:linear-gradient(#2a5f86cc,#173550ee);border:3px solid #f4efe2}
+  #fishUi .band{position:absolute;left:3px;right:3px;height:28%;background:#9ff0b088;border:2px solid #c9ffd5;border-radius:6px}
+  #fishUi .fish{position:absolute;left:0;right:0;text-align:center;font-size:22px;color:#ffd23f;text-shadow:0 0 6px #000;line-height:24px}
+  #fishUi .fish.in{color:#fff}
+  #fishUi .prog{left:calc(50% + min(240px, 24vw) + 54px);width:14px;background:#1a1426cc;border:2px solid #f4efe2}
+  #fishUi .prog i{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(#ffe27a,#ff9d3a)}
+  #fishUi .card{position:absolute;left:50%;top:22%;transform:translateX(-50%) scale(.9);opacity:0;transition:all .3s;background:#f4efe2;color:#1a1426;border:4px solid #1a1426;border-radius:14px;padding:16px 26px;text-align:center;min-width:300px;box-shadow:0 10px 30px #0008}
+  #fishUi .card.on{opacity:1;transform:translateX(-50%) scale(1)}
+  #fishUi .card small{display:block;font:800 12px system-ui;letter-spacing:.2em;color:#8a7a6a}
+  #fishUi .card b{display:block;font:900 30px system-ui;-webkit-text-stroke:1px #1a1426;background:none!important;padding:0!important;border:0!important;box-shadow:none!important}
+  #fishUi .card span{font:700 15px system-ui}#fishUi .card em{color:#c2612f;font-style:normal}
+  #fishUi .card p{margin:8px 0 6px;font:500 italic 15px Georgia,serif}#fishUi .card i{font:600 12px system-ui;color:#8a7a6a}
   #cineBars{position:fixed;inset:0;pointer-events:none;z-index:60}
   #cineBars>i{position:absolute;left:0;right:0;height:0;background:#05070f;transition:height .6s cubic-bezier(.2,.8,.2,1)}
   #cineBars>i:first-child{top:0}#cineBars>i:nth-child(2){bottom:0}
@@ -310,7 +328,7 @@
   #cineBars .cap.on{opacity:1}
   #cineBars .skip{position:absolute;right:26px;bottom:calc(11vh - 30px);color:#fff9;font:700 12px system-ui;opacity:0;transition:opacity .4s}
   #cineBars.on .skip{opacity:1}
-  body.cine #hud>*:not(#banner),body.cine #actPrompt,body.cine #tdPrompt,body.cine #wp,body.cine .eicon,body.cine #reticle{visibility:hidden!important}
+  body.fishing #hud>*:not(#banner):not(#ryoBox),body.fishing #actPrompt,body.cine #hud>*:not(#banner),body.cine #actPrompt,body.cine #tdPrompt,body.cine #wp,body.cine .eicon,body.cine #reticle{visibility:hidden!important}
   body.cine #dlg,body.wbui.cine #dlg{bottom:calc(11vh + 26px)!important}
   #restFade span{color:#eef6ff;font:600 20px system-ui,sans-serif;max-width:620px;text-align:center;line-height:1.5}
   #mpPanel{position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:60;background:rgba(8,10,24,.45)}
@@ -4037,12 +4055,17 @@ body.wbui.wbui-talking #wpnChip{opacity:0}
     venison: { raw: 0x8e1f2a, done: 0x5a3226, burnt: 0x2a1a16, marb: .12, dish: 'venison steak', heal: 45 },
     'boar meat': { raw: 0xeaa3a0, done: 0xdcb48c, burnt: 0x3a2a1c, marb: .3, dish: 'pork chop', heal: 50 },
     chicken: { raw: 0xf1b2a0, done: 0xe4b47a, burnt: 0x4a2e1e, marb: 0, dish: 'grilled chicken', heal: 30 },
+    // fish from Silk Lake: pale fillets that grill golden
+    'silver dace': { raw: 0xd8ccc4, done: 0xe2b47e, burnt: 0x3a2a1c, marb: 0, dish: 'grilled dace', heal: 26 },
+    'mud carp': { raw: 0xd6a89a, done: 0xc99a66, burnt: 0x3a2a1c, marb: .1, dish: 'carp fillet', heal: 34 },
+    'lake trout': { raw: 0xf0a088, done: 0xe0a070, burnt: 0x3a2a1c, marb: .2, dish: 'grilled trout', heal: 40 },
+    'river eel': { raw: 0xcfc0b0, done: 0x9a5a2a, burnt: 0x2a1a12, marb: 0, dish: 'glazed eel', heal: 48 },
   };
   const SEASON = { salt: { col: 0xffffff, name: 'Salt' }, pepper: { col: 0x2a2226, name: 'Pepper' }, togarashi: { col: 0xd8402e, name: 'Togarashi' } };
   const DISH_NAMES = { 'sunny egg': 'Sunny-side egg', 'fried egg': 'Fried egg', 'burnt egg': 'Burnt egg', 'grilled chicken': 'Grilled chicken', 'venison steak': 'Venison steak',
-    'boar chop': 'Pork chop', 'pork chop': 'Pork chop', 't-bone steak': 'T-bone steak', 'ribeye steak': 'Ribeye steak', 'sirloin steak': 'Sirloin steak', 'charred meat': 'Charred meat' };
+    'boar chop': 'Pork chop', 'pork chop': 'Pork chop', 't-bone steak': 'T-bone steak', 'ribeye steak': 'Ribeye steak', 'sirloin steak': 'Sirloin steak', 'charred meat': 'Charred meat', 'grilled dace': 'Grilled dace', 'carp fillet': 'Carp fillet', 'grilled trout': 'Grilled trout', 'glazed eel': 'Glazed eel' };
   const DISH_HEAL = { 'sunny egg': 22, 'fried egg': 18, 'burnt egg': 6, 'grilled chicken': 30, 'venison steak': 45, 'boar chop': 50, 'pork chop': 50,
-    't-bone steak': 60, 'ribeye steak': 58, 'sirloin steak': 52, 'charred meat': 8 };
+    't-bone steak': 60, 'ribeye steak': 58, 'sirloin steak': 52, 'charred meat': 8, 'grilled dace': 26, 'carp fillet': 34, 'grilled trout': 40, 'glazed eel': 48 };
 
   function create(ctx) {
     const { THREE, toon } = ctx, V3 = THREE.Vector3, V2 = THREE.Vector2;
@@ -6213,6 +6236,7 @@ addEventListener('keydown', e => {
   if (G.state === 'title') { if (e.code === 'KeyO') { MP.togglePanel(); return; } lobbyKey(e.code); return; }
   if (e.code === 'Escape' && G.state === 'skills') { toggleSkills(); return; }
   if (e.code === 'KeyB' && G.state === 'skills') { toggleSkills(); return; }
+  if (G.state === 'fish') { fishKey(e.code); return; }
   if (G.state === 'cine') { if (e.code === 'Escape') cineSkip(); else if (['KeyT', 'Enter', 'Space', 'KeyJ'].includes(e.code)) { if (DLG.on) nextLine(); else if (CINE) CINE.t = Math.max(CINE.t, (CINE.shot.dur || 0)); } return; }
   if (e.code === 'Escape' && G.state === 'pause') { setPause(false); return; }
   if (e.code === 'Escape' && G.state === 'play' && !DLG.on) { setPause(true); return; }
@@ -9949,7 +9973,7 @@ const VDEF = {
       { id: 'ikari1', title: 'Feathers for lures', type: 'bring', item: 'feather', n: 4, pay: 250, xp: 60, text: 'Bring Ikari 4 feathers',
         offer: ['Carp will not bite on bare hooks. Four feathers and I can tie lures for the whole season.', 'Hens drop them. Plucking a hen works too.'],
         thanks: ['Good soft ones. The carp will not stand a chance. Take this.'] },
-      { id: 'ikari2', title: 'The lost net', type: 'goto', at: [18, 126], where: 'Silk Lake shore', pay: 400, xp: 90, text: 'Find Ikari\'s net on the Silk Lake shore',
+      { id: 'ikari2', title: 'The lost net', type: 'goto', at: [22, 150], where: 'Silk Lake shore', pay: 400, xp: 90, text: 'Find Ikari\'s net on the Silk Lake shore',
         found: 'Found Ikari\'s net', text2: 'Bring the net back to Ikari',
         offer: ['A squall took my best net off the boat. It washed up on the Silk Lake shore, I saw it from the water.', 'The shrine road heads south. Weavers there do not like strangers, so be quick.'],
         thanks: ['My net! A little torn, nothing a winter cannot mend. Thank you, truly.'] }] },
@@ -10042,6 +10066,8 @@ function villagerInteract() {
 }
 function villagerTalk(V) {
   const d = V.d, N = d.name, c = SIDE.cur, j = sideJob();
+  if (V.id === 'ikari' && !INV.rod) { addItem('rod', 1, P.pos, 'Bamboo rod'); return talk([[N, 'You have the look of someone who has never held a rod. Here, take my spare.'], [N, 'Silk Lake, past the shrine road. Stand on the shore, cast, and do not strike until the float goes under.'], [N, 'Bring me what you catch. I pay fair. Mostly.']]); }
+  if (V.id === 'ikari' && !(c && c.who === 'ikari' && sideReady())) { const got = sellFish(); if (got) return talk([[N, ['Ha! Not bad for a sword-swinger. ', 'These will smoke nicely. ', 'Hm, small, but honest. '][Math.random() * 3 | 0] + got + ' 両 for the lot.']]); }
   if (c && c.who === V.id) {
     if (sideReady()) {
       if (j.type === 'bring') {
@@ -10203,12 +10229,182 @@ function cineFinale(at, done) {
     { dur: 5, caption: 'The wind returns', start: () => banner('THE WIND RETURNS', 3200), cam: dolly(new V3(-10, 12, 34), new V3(-4, 48, 70), new V3(0, 4, 0), new V3(0, 0, -60), 50) }
   ], done);
 }
+/* ================= hobby: fishing on Silk Lake =================
+   Ikari gives you his spare rod. Stand on the lake shore, T to cast, wait for the float to dip, press Space to strike,
+   then hold Space to keep the fish inside your band until the catch bar fills. Fish go in the bag (grill them),
+   Ikari buys them, and your biggest of each kind is kept in wb_fish. */
+const FISH = {
+  'silver dace': { name: 'Silver dace', w: [.2, .6], p: 40, spd: .8, jit: .3, odds: 34, col: 0xcfd8de },
+  'mud carp': { name: 'Mud carp', w: [1, 3.2], p: 60, spd: .6, jit: .2, odds: 24, col: 0x8a7a52, slap: true },
+  'lake trout': { name: 'Lake trout', w: [.8, 2.4], p: 120, spd: 1.1, jit: .45, odds: 16, col: 0x9fb07a },
+  'river eel': { name: 'River eel', w: [1, 2.6], p: 150, spd: 1.5, jit: .9, odds: 9, col: 0x4a5a3a },
+  'old sandal': { name: 'Old sandal', w: [.3, .4], p: 0, spd: .2, jit: 0, odds: 8, col: 0x7a5a3a, junk: true },
+  'message bottle': { name: 'Message bottle', w: [.5, .6], p: 5, spd: .3, jit: .1, odds: 6, col: 0x7fc8a0, junk: true },
+  'lantern koi': { name: 'Lantern koi', w: [2, 4.5], p: 900, spd: 1.8, jit: .7, odds: 3, col: 0xffa63a, rare: true }
+};
+const BOTTLE_NOTES = ['"If found, I was never here." — a ninja', '"Day 40. The carp have learned my name."', '"Gen, you still owe me for the tea set." — F.',
+  '"Whoever reads this: the third step of the tea house is loose. Everyone trips."', '"Roses are red, masks are hollow, I ran out of rhymes."'];
+const FISHLOG = (() => { try { return JSON.parse(localStorage.getItem('wb_fish')) || {}; } catch (_) { return {}; } })();
+let FS = null;
+const onShore = () => { const d = Math.hypot(P.pos.x - LAKE.x, P.pos.z - LAKE.z); return d > LAKE.r * .86 && d < LAKE.r * 1.32; };
+function fishInteract() {
+  if (!P.onGround || P.mount || G.mode === 'trials' || G.mode === 'race' || !onShore()) return null;
+  if (!INV.rod) return { label: 'Fish here (Ikari in the village has a spare rod)', go: () => pop(P.pos.clone().add(new V3(0, 2.3, 0)), 'No rod yet', '', 24, '#ffb3a0') };
+  return { label: 'Fish (cast a line)', go: startFishing };
+}
+function makeRod() {
+  const g = new THREE.Group(), cane = wmat(0xc9a35a);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(.008, .02, 2.3, 6).translate(0, 1.15, 0), cane); g.add(pole); addInk(pole, INK.prop);
+  for (const y of [.5, 1, 1.5, 1.95]) { const k = new THREE.Mesh(new THREE.CylinderGeometry(.022 - y * .006, .022 - y * .006, .03, 6), wmat(0x8a6a3a)); k.position.y = y; g.add(k); }
+  const reel = new THREE.Mesh(new THREE.CylinderGeometry(.045, .045, .04, 10).rotateZ(PI / 2), wmat(0x3a3036)); reel.position.set(.03, .25, 0); g.add(reel);
+  const tip = new THREE.Object3D(); tip.position.y = 2.3; g.add(tip); g.userData.tip = tip;
+  return g;
+}
+function attachRod(ch) {
+  let skin = null; ch.model.traverse(o => { if (!skin && o.isSkinnedMesh) skin = o; });
+  const fa = ch.model.getObjectByName('forearmR'), ua = ch.model.getObjectByName('upperarmR'); if (!fa || !skin) return null;
+  const sk = skin.skeleton, restF = new THREE.Matrix4().copy(sk.boneInverses[sk.bones.indexOf(fa)]).invert(), restU = new THREE.Matrix4().copy(sk.boneInverses[sk.bones.indexOf(ua)]).invert();
+  const pF = new V3().setFromMatrixPosition(restF), hand = pF.clone().add(new V3(0, -(pF.distanceTo(new V3().setFromMatrixPosition(restU)) * 1.02 + .045), 0));
+  // rod rises forward and up out of the fist (rest world: +Z is forward)
+  const by = new V3(0, .2, 1).normalize(), bx = new V3(1, 0, 0), bz = new V3().crossVectors(bx, by);
+  const g = makeRod(); const Ml = restF.clone().invert().multiply(new THREE.Matrix4().makeBasis(bx, by, bz).setPosition(hand));
+  Ml.decompose(g.position, g.quaternion, g.scale); fa.add(g); return g;
+}
+function fishUi() {
+  let el = document.getElementById('fishUi');
+  if (!el) {
+    el = document.createElement('div'); el.id = 'fishUi';
+    el.innerHTML = '<div class="col"><div class="band"></div><div class="fish">◆</div></div><div class="prog"><i></i></div><div class="tip"></div><div class="card"></div>';
+    document.body.appendChild(el);
+  }
+  return el;
+}
+function startFishing() {
+  const a = Math.atan2(LAKE.x - P.pos.x, LAKE.z - P.pos.z);
+  P.facing = a; P.ch.root.rotation.y = a; P.vel.set(0, 0, 0); P.ch.anim.play('idle', { fade: .2 });
+  if (P.ch.wpn) P.ch.wpn.visible = false;
+  const rod = attachRod(P.ch);
+  const bob = new THREE.Group(), b1 = new THREE.Mesh(new THREE.SphereGeometry(.07, 10, 8), new THREE.MeshBasicMaterial({ color: 0xe8402e })), b2 = new THREE.Mesh(new THREE.SphereGeometry(.071, 10, 8, 0, TAU, 0, PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  bob.add(b1, b2); scene.add(bob);
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new V3(), new V3()]), new THREE.LineBasicMaterial({ color: 0x1a1426 }));
+  line.frustumCulled = false; scene.add(line);
+  const dist = rand(5, 8), at = new V3(P.pos.x + Math.sin(a) * dist, -.33, P.pos.z + Math.cos(a) * dist);
+  FS = { phase: 'cast', t: 0, rod, bob, line, at, from: new V3(), wait: 0, fish: null, band: .5, bv: 0, fy: .5, fv: 0, prog: .3, swing: 0 };
+  G.state = 'fish'; hint('actPrompt', false); fishUi().className = 'on'; document.body.classList.add('fishing'); cam.yaw = a + PI; cam.pitch = .22;
+  fishTip('Wait for the float to dip, then press <b>Space</b>. <b>Esc</b> to stop.');
+}
+function fishTip(h) { fishUi().querySelector('.tip').innerHTML = h; }
+function rollFish() {
+  const night = (typeof CYC !== 'undefined' && CYC && CYC.night) ? 1 : 0;
+  const ks = Object.keys(FISH), tot = ks.reduce((s, k) => s + FISH[k].odds * (k === 'lantern koi' ? 1 + night * 2 : 1), 0);
+  let r = Math.random() * tot;
+  for (const k of ks) { r -= FISH[k].odds * (k === 'lantern koi' ? 1 + night * 2 : 1); if (r <= 0) return k; }
+  return 'silver dace';
+}
+function stopFishing(msg) {
+  if (!FS) return;
+  if (FS.rod && FS.rod.parent) FS.rod.parent.remove(FS.rod);
+  scene.remove(FS.bob); scene.remove(FS.line);
+  if (P.ch.wpn) P.ch.wpn.visible = true;
+  FS = null; G.state = 'play'; fishUi().className = ''; document.body.classList.remove('fishing');
+  if (msg) pop(P.pos.clone().add(new V3(0, 2.4, 0)), msg, '', 24, '#cfe8ff');
+}
+function fishKey(code) {
+  if (!FS) return;
+  if (code === 'Escape') return stopFishing();
+  if (code === 'KeyT' && FS.phase === 'card') { FS.phase = 'cast'; FS.t = 0; fishUi().querySelector('.card').classList.remove('on'); fishTip('Wait for the float to dip, then press <b>Space</b>. <b>Esc</b> to stop.'); return; }
+  if (!['Space', 'KeyJ', 'Enter'].includes(code)) return;
+  if (FS.phase === 'bite') {
+    FS.phase = 'reel'; FS.t = 0; FS.prog = .3; FS.fy = .5; FS.band = .5; FS.bv = 0;
+    fishUi().classList.add('reel'); fishTip('Hold <b>Space</b> to lift your band. Keep the fish inside it!');
+    SFX.chest && SFX.chest();
+  } else if (FS.phase === 'wait') { FS.phase = 'cast'; FS.t = 0; fishTip('Too early, the fish swam off. Casting again…'); }
+  else if (FS.phase === 'card') { FS.phase = 'cast'; FS.t = 0; fishUi().querySelector('.card').classList.remove('on'); fishTip('Wait for the float to dip, then press <b>Space</b>. <b>Esc</b> to stop.'); }
+}
+function fishPose(k) {
+  // casting arm: upper arm raised forward, forearm bent up so the rod rises out in front of the chest
+  const ch = P.ch, root = ch.root; root.updateMatrixWorld(true);
+  const right = new V3(1, 0, 0).applyQuaternion(root.quaternion);
+  for (const [n, a] of [['upperarmR', -.45 - k * .6], ['forearmR', -.35 - k * .35]]) {
+    const b = ch.model.getObjectByName(n); if (!b) continue;
+    const qp = b.parent.getWorldQuaternion(new THREE.Quaternion()).invert();
+    b.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(right.clone().applyQuaternion(qp).normalize(), a)); b.updateMatrixWorld(true);
+  }
+}
+function fishTick(dt) {
+  if (!FS) return;
+  const S = FS; S.t += dt;
+  P.ch.anim.update(dt);
+  let lift = 0;
+  if (S.phase === 'cast') lift = Math.max(0, 1 - S.t * 2.5) * 1.2 - .2;
+  else if (S.phase === 'reel') lift = .25 + Math.sin(G.t * 9) * .08 * (1 - S.band);
+  fishPose(lift);
+  const tip = S.rod ? S.rod.userData.tip.getWorldPosition(new V3()) : P.pos.clone().setY(P.pos.y + 2);
+  // float position
+  const ui = fishUi();
+  if (S.phase === 'cast') {
+    const k = Math.min(1, S.t / .7); if (k === 0) S.from.copy(tip);
+    S.bob.position.copy(tip).lerp(S.at, k); S.bob.position.y += Math.sin(k * PI) * 1.6;
+    if (k >= 1) { S.phase = 'wait'; S.t = 0; S.wait = rand(2.5, 8); S.fish = rollFish(); ring(S.at.clone(), .8, 0xcfe8ff); }
+  } else if (S.phase === 'wait') {
+    S.bob.position.copy(S.at); S.bob.position.y += Math.sin(G.t * 2) * .02;
+    if (S.t > S.wait - 1.2 && Math.random() < dt * 3) S.bob.position.y -= .03;    // nibbles before the bite
+    if (S.t > S.wait) { S.phase = 'bite'; S.t = 0; ring(S.at.clone(), 1.2, 0xffffff); pop(S.at.clone().setY(.6), '!', 'big', 40, '#ffe27a'); SFX.coin && SFX.coin(); }
+  } else if (S.phase === 'bite') {
+    S.bob.position.copy(S.at); S.bob.position.y -= .14 + Math.sin(G.t * 30) * .03;
+    if (S.t > .9) { S.phase = 'wait'; S.t = 0; S.wait = rand(2, 6); fishTip('Missed it! Wait for the next bite…'); }
+  } else if (S.phase === 'reel') {
+    const F = FISH[S.fish];
+    S.bob.position.copy(S.at).add(new V3(Math.sin(G.t * 3 * F.spd) * .5, -.2, Math.cos(G.t * 2.3 * F.spd) * .4));
+    // the fish darts around the column; your band rises while Space is held and sinks when released
+    if (Math.random() < dt * (1 + F.jit * 3)) S.fv = rand(-1, 1) * F.spd * 1.4;
+    S.fv += (rand(-1, 1) * F.jit - (S.fy - .5) * .6) * dt * 3; S.fv *= Math.pow(.4, dt);
+    S.fy = clamp(S.fy + S.fv * dt, .04, .96); if (S.fy <= .04 || S.fy >= .96) S.fv *= -.5;
+    const hold = key('Space') || key('KeyJ') || key('Enter');
+    S.bv += (hold ? 2.6 : -2.2) * dt; S.bv *= Math.pow(.25, dt); S.band = clamp(S.band + S.bv * dt, .14, .86);
+    if (S.band <= .14 || S.band >= .86) S.bv = 0;
+    const inBand = Math.abs(S.fy - S.band) < .14;
+    S.prog = clamp(S.prog + (inBand ? .32 : -.22 * (.6 + F.spd * .4)) * dt, 0, 1);
+    ui.querySelector('.band').style.bottom = ((S.band - .14) * 100) + '%';
+    ui.querySelector('.fish').style.bottom = (S.fy * 100 - 4) + '%';
+    ui.querySelector('.fish').classList.toggle('in', inBand);
+    ui.querySelector('.prog i').style.height = (S.prog * 100) + '%';
+    if (S.prog >= 1) landFish();
+    else if (S.prog <= 0) { ui.classList.remove('reel'); S.phase = 'wait'; S.t = 0; S.wait = rand(3, 7); fishTip('The line went slack. It got away…'); }
+  } else if (S.phase === 'card') { S.bob.position.copy(tip).add(new V3(0, -.5, 0)); }
+  const pos = S.line.geometry.attributes.position; pos.setXYZ(0, tip.x, tip.y, tip.z); pos.setXYZ(1, S.bob.position.x, S.bob.position.y + .06, S.bob.position.z); pos.needsUpdate = true;
+}
+function landFish() {
+  const S = FS, k = S.fish, F = FISH[k], w = +(rand(F.w[0], F.w[1])).toFixed(2), rec = FISHLOG[k] || 0;
+  fishUi().classList.remove('reel');
+  burst(S.at.clone().setY(0), 14, 0xcfe8ff);
+  addItem(k, 1, P.pos, F.name);
+  const isRec = w > rec && !F.junk; if (isRec) { FISHLOG[k] = w; try { localStorage.setItem('wb_fish', JSON.stringify(FISHLOG)); } catch (_) {} }
+  gainXP(F.rare ? 120 : F.junk ? 5 : 20);
+  let note = F.rare ? 'It glows like a paper lantern. Ikari will not believe this.' : F.junk ? 'Well… it counts as a catch.' : F.slap ? 'It slaps you with its tail on the way out!' : 'A good one.';
+  if (k === 'message bottle') note = BOTTLE_NOTES[Math.random() * BOTTLE_NOTES.length | 0];
+  if (F.slap) { G.shake = Math.max(G.shake, .4); P.ch.anim.kick(-6, 4); pop(P.pos.clone().add(new V3(0, 2.6, 0)), 'SLAP!', 'big', 40, '#ffb3a0'); }
+  const card = fishUi().querySelector('.card');
+  card.innerHTML = `<small>${F.rare ? 'RARE CATCH' : F.junk ? 'CATCH?' : 'CATCH'}</small><b style="color:#${F.col.toString(16).padStart(6, '0')}">${F.name}</b><span>${F.junk ? '' : w + ' kg'}${isRec ? ' · <em>new record!</em>' : rec && !F.junk ? ' · best ' + rec + ' kg' : ''}</span><p>${note}</p><i>Space / T: cast again · Esc: stop</i>`;
+  card.classList.add('on'); S.phase = 'card'; S.t = 0; fishTip('');
+}
+// Ikari buys fish
+function sellFish() {
+  let total = 0, n = 0;
+  for (const k of Object.keys(FISH)) { const c = INV[k] || 0; if (!c || !FISH[k].p) continue; total += FISH[k].p * c; n += c; takeItem(k, c); }
+  if (!n) return 0;
+  G.ryo = (G.ryo || 0) + total; try { localStorage.setItem('wb_ryo', G.ryo); } catch (_) {}
+  const el = $('ryo'); if (el) el.textContent = '両 ' + G.ryo.toLocaleString(); SFX.coin && SFX.coin();
+  return total;
+}
+if (window.WBAnimals) Object.assign(WBAnimals.ITEM_NAMES, { rod: 'Bamboo rod' }, Object.fromEntries(Object.entries(FISH).map(([k, f]) => [k, f.name])));
 function interactTarget() {
   if (!P) return null;
   { const m = MP.interact(); if (m) return m; }
   { const h = mountInteract(); if (h) return h; }
   { const h = homeInteract(); if (h) return h; }
   { const v = villagerInteract(); if (v) return v; }
+  { const f = fishInteract(); if (f) return f; }
   const s = curStep();
   if (s && s.type === 'talk' && P.pos.distanceTo(M.pos) < 4) return { label: 'Talk to Master Gen', go: () => cineTalkGen(s.lines, advance) };
   if (P.pos.distanceTo(M.pos) < 4 && !DLG.on) return { label: 'Talk to Master Gen', go: () => talk([['GEN', MS.done ? 'The wind is back. Go on, explore. Old men need naps.' :
@@ -10768,6 +10964,8 @@ function loop(now) {
     P.ch.root.position.copy(P.pos); M.ch.root.position.copy(M.pos);
   } else if (G.state === 'cine') {
     cineTick(dt);
+  } else if (G.state === 'fish') {
+    fishTick(dt); M.ch.anim.update(dt);
   } else if (G.state === 'build') {
     if (HOUSE) HOUSE.update(raw); P.ch.anim.update(dt); M.ch.anim.update(dt);
   } else if (G.state === 'over') {
@@ -11079,7 +11277,7 @@ const MP = (() => {
 
 MP.init();
 window.MP = MP;
-window.__G = G; window.__get = () => ({ P, M, enemies }); window.__dbg = { get HOUSE() { return HOUSE; }, get WBA() { return WBA; }, get COOK() { return COOK; }, openCook, eatItem, buildGrill, INV, addItem, takeItem, toggleBag, openBuilder, interactTarget, syncHome, MS, MISSIONS, advance, setFocus, spawnEnemyAt, talk, nextLine, cam, get P() { return P; }, spawnEnemy, moveF, moveE, moveR, awaken, toggleLock, jump, attack, throwStar, startWave, start, showSelect, showLobby, setPause, saveGame, loadGame, enemies, fx, VFX, CYC, parry, perfectParry, startRiposte, RACE, startRace, wallAhead, FLORA, FLORA_IM, CHESTS, openChest, PROPGEO, FXG, slashArc, vfx, FXPAL, jumpFx, dashBurst, launchMode, setFP, SET, allies, colliders, groundH, gy, enterPerch, nearTree, colTop, PROP_SPOTS, BUSHES, gainXP, PROG, setWeapon, WEAPKIT, WEAPONS, drawBow, looseBow, weaponTick, projs, loop, camera, renderer, scene, wmGain, wmLvl, curW, ufo: ufoStart, get UFO() { return UFO; }, MOUNTS, MSAVE, mkMount, rideOn, dismount, whistle, tamed, mountTick, get TAME() { return TAME; }, VILLAGERS, SIDE, villagerTalk, playCine, cineSkip, cineOpening, cineBoss, cineBell, cineFinale, cineTalkGen, get CINE() { return CINE; }, BOSSES, LINES, MS_: () => MS, updateMissions, sideJob, sideReady, villagerTick };
+window.__G = G; window.__get = () => ({ P, M, enemies }); window.__dbg = { get HOUSE() { return HOUSE; }, get WBA() { return WBA; }, get COOK() { return COOK; }, openCook, eatItem, buildGrill, INV, addItem, takeItem, toggleBag, openBuilder, interactTarget, syncHome, MS, MISSIONS, advance, setFocus, spawnEnemyAt, talk, nextLine, cam, get P() { return P; }, spawnEnemy, moveF, moveE, moveR, awaken, toggleLock, jump, attack, throwStar, startWave, start, showSelect, showLobby, setPause, saveGame, loadGame, enemies, fx, VFX, CYC, parry, perfectParry, startRiposte, RACE, startRace, wallAhead, FLORA, FLORA_IM, CHESTS, openChest, PROPGEO, FXG, slashArc, vfx, FXPAL, jumpFx, dashBurst, launchMode, setFP, SET, allies, colliders, groundH, gy, enterPerch, nearTree, colTop, PROP_SPOTS, BUSHES, gainXP, PROG, setWeapon, WEAPKIT, WEAPONS, drawBow, looseBow, weaponTick, projs, loop, camera, renderer, scene, wmGain, wmLvl, curW, ufo: ufoStart, get UFO() { return UFO; }, MOUNTS, MSAVE, mkMount, rideOn, dismount, whistle, tamed, mountTick, get TAME() { return TAME; }, VILLAGERS, SIDE, villagerTalk, playCine, cineSkip, startFishing, stopFishing, fishKey, get FS() { return FS; }, FISH, sellFish, FISHLOG, cineOpening, cineBoss, cineBell, cineFinale, cineTalkGen, get CINE() { return CINE; }, BOSSES, LINES, MS_: () => MS, updateMissions, sideJob, sideReady, villagerTick };
 })();
 </script>
 <script>/* =====================================================================
