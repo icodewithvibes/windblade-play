@@ -3560,7 +3560,7 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
       flesh: { fat: 0xfbe6cf, meat: 0xc9403c, deep: 0x9c2b2e, bone: 0xf4efe2, marrow: 0xb2423e } },
     boar: { hp: 60, walk: 1.0, run: 7.4, fear: 11, sneakFear: 5, turn: 3.6, r: .45, meat: ['boar meat', 3], extra: ['tusk', 1], aggressive: true, carcass: 'boar carcass', trophy: ['tusk', 1], blood: 0x6e0d12, name: 'boar',
       flesh: { fat: 0xfff2e0, meat: 0xe48e86, deep: 0xc0645c, bone: 0xf4efe2, marrow: 0xb2423e } },
-    cow: { hp: 70, walk: .8, run: 5.2, fear: 5, sneakFear: 2.5, turn: 2.4, r: .7, meat: ['tbone', 1], extra: ['cowhide', 1], carcass: 'cow carcass', blood: 0x8f1418, name: 'cow',
+    cow: { hp: 70, walk: .8, run: 5.2, fear: 5, sneakFear: 2.5, turn: 2.4, r: .7, meat: ['tbone', 2], extra: ['cowhide', 1], carcass: 'cow carcass', blood: 0x8f1418, name: 'cow',
       flesh: { fat: 0xfbeedc, meat: 0xc42c38, deep: 0x8e1b26, bone: 0xf4efe2, marrow: 0xb2423e } },
   };
   // blood by creature tier: ordinary beasts bleed red; evolved / mythic tiers bleed their own colour
@@ -3758,7 +3758,7 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
       for (const A of list) {
         const d2p = Math.hypot(A.pos.x - px, A.pos.z - pz);
         // the hunt goes straight into the bag: walk up to (or stand by) what you brought down
-        if (A.dead && !A.harvested) { A.deadT = (A.deadT || 0) + dt; if (A.deadT > .9 && d2p < 4.5) { harvest(A); continue; } }
+        if (A.dead && !A.harvested) { A.deadT = (A.deadT || 0) + dt; if (A.deadT > .9 && d2p < 9) { harvest(A); continue; } }
         A.b.root.visible = d2p < 170 && !A.cut;
         if (!A.b.root.visible) continue;
         let dt0 = dt;
@@ -4148,9 +4148,9 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
       if (A.harvested) return;
       A.harvested = true;
       const at = A.pos.clone().add(new V3(0, .6, 0));
-      if (A.S.carcass) { give(A.S.carcass, 1, at); if (A.S.trophy) give(A.S.trophy[0], A.S.trophy[1], at);
-        if (!harvest.tip && ctx.pop) { harvest.tip = 1; ctx.pop(at.clone().add(new V3(0, 1.6, 0)), 'In your bag · butcher it on the kitchen board', '', 20, '#ffe7c4'); } }
-      else { give(A.S.meat[0], A.S.meat[1], at); if (A.S.extra) give(A.S.extra[0], A.S.extra[1], at); }
+      // the meat goes straight into the bag, ready for the pan (no carcass to find on the kitchen board)
+      give(A.S.meat[0], A.S.meat[1], at); if (A.S.extra) give(A.S.extra[0], A.S.extra[1], at); if (A.S.trophy) give(A.S.trophy[0], A.S.trophy[1], at);
+      if (!harvest.tip && ctx.pop) { harvest.tip = 1; ctx.pop(at.clone().add(new V3(0, 1.6, 0)), 'Meat in your bag · cook it at the hearth or a grill', '', 20, '#ffe7c4'); }
       for (const p of pools) if (p.A === A) p.t = 99;
       for (const H of halves) if (H.A === A) { H.harvested = true; H.fade = true; }
       setTimeout(() => { for (let i = halves.length - 1; i >= 0; i--) if (halves[i].A === A) { scene.remove(halves[i].g); halves.splice(i, 1); } }, 400);
@@ -5098,7 +5098,27 @@ const PERF = (() => {
   return P;
 })();
 // MSAA: on for every GPU except weak desktop-style ones (tile-based mobile GPUs - Mali, PowerVR, Adreno - resolve it on chip, nearly free)
-const renderer = new THREE.WebGLRenderer({ antialias: !PERF.weak || /Mali|PowerVR|Adreno|Apple/i.test(PERF.gpu), powerPreference: 'high-performance' });
+// the scene holds ~11k nodes (characters' bones, props, far NPCs that are hidden): three.js walks and recomputes all of
+// them every frame. Hidden subtrees are skipped here and catch up the moment they are shown again.
+THREE.Object3D.prototype.updateMatrixWorld = function (force) {
+  if (this.matrixAutoUpdate) this.updateMatrix();
+  if (this.matrixWorldNeedsUpdate || force) {
+    if (this.parent === null) this.matrixWorld.copy(this.matrix); else this.matrixWorld.multiplyMatrices(this.parent.matrixWorld, this.matrix);
+    this.matrixWorldNeedsUpdate = false; force = true;
+  }
+  const ch = this.children;
+  for (let i = 0, n = ch.length; i < n; i++) { const c = ch[i]; if (c.visible || c.isLight) c.updateMatrixWorld(force); else if (force) c.matrixWorldNeedsUpdate = true; }
+};
+const renderer = (() => {
+  const antialias = !PERF.weak || /Mali|PowerVR|Adreno|Apple/i.test(PERF.gpu), o = { antialias, powerPreference: 'high-performance' };
+  // weak machines (Chromebooks): a low-latency canvas puts each frame on screen about one frame sooner
+  if (PERF.weak) try {
+    const canvas = document.createElement('canvas'), A = Object.assign({ desynchronized: true, alpha: false, depth: true, stencil: true, premultipliedAlpha: true }, o);
+    const context = canvas.getContext('webgl2', A) || canvas.getContext('webgl', A);
+    if (context) return new THREE.WebGLRenderer(Object.assign({ canvas, context }, o));
+  } catch (_) {}
+  return new THREE.WebGLRenderer(o);
+})();
 renderer.setPixelRatio(PERF.ratio());
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
@@ -6649,7 +6669,10 @@ function renderBag() {
   el.querySelectorAll('[data-eat]').forEach(b => b.onclick = () => eatItem(b.dataset.eat));
   const gb = el.querySelector('[data-grill]'); if (gb) gb.onclick = () => buildGrill();
 }
-function toggleBag(on) { const el = $('bag'); if (!el) return; el.classList.toggle('show', on ?? !el.classList.contains('show')); renderBag(); }
+// old saves: whole carcasses in the bag become cuts of meat
+const CARCASS_CUTS = { 'hen carcass': [['chicken', 2], ['feather', 3]], 'deer carcass': [['venison', 3], ['hide', 1]], 'boar carcass': [['boar meat', 3]], 'cow carcass': [['tbone', 1], ['ribeye', 1], ['sirloin', 2], ['cowhide', 1]] };
+function butcherBag() { for (const k in CARCASS_CUTS) { const n = INV[k] || 0; if (n > 0) { delete INV[k]; for (const [c, m] of CARCASS_CUTS[k]) INV[c] = (INV[c] || 0) + m * n; try { localStorage.setItem('wb_inv', JSON.stringify(INV)); } catch (_) {} } } }
+function toggleBag(on) { butcherBag(); const el = $('bag'); if (!el) return; el.classList.toggle('show', on ?? !el.classList.contains('show')); renderBag(); }
 // stylised cel fire: crossed billboards whose silhouette is cut from scrolling noise into hard bands
 // (deep orange rim, yellow body, hot white core); tongues lick upward and flicker independently
 const FLAME_MAT = new THREE.ShaderMaterial({
@@ -8196,7 +8219,9 @@ function jump() {
   }
 }
 function dash() {
+  if (P.dashCD > 0 && P.dashCD < .18) P.dashBuf = .18;   // pressed just before it's ready: dash as soon as it is
   if (!canAct() || P.dashCD > 0 || P.special || P.mount) return;
+  P.dashBuf = 0;
   const f = camFwd(), r = new V3(-f.z, 0, f.x);
   const d = new V3().addScaledVector(f, key('KeyW') - key('KeyS')).addScaledVector(r, key('KeyD') - key('KeyA'));
   if (d.lengthSq() < .01) d.set(Math.sin(P.facing), 0, Math.cos(P.facing));
@@ -8496,7 +8521,7 @@ function attack() {
   if (P.takedown && !P.takedown.dead && P.atk <= 0) { takedown(P.takedown); P.takedown = null; return; }
   if (curW().ranged) { drawBow(); return; }
   if (!canAct() || P.special) return;
-  if (P.atk > 0) { if (P.atk < P.atkDur * .55) P.queued = true; return; }
+  if (P.atk > 0) { P.queued = true; return; }   // any press during a swing is buffered (none get dropped)
   startAttack();
 }
 function startAttack() {
@@ -9532,6 +9557,7 @@ function updatePlayer(dt) {
   collide(P.pos, .45, PH);
   if (!P.mount) parkour(dt, dir, speed);
   P.mspd = moving;
+  if (P.dashBuf > 0 && (P.dashBuf -= dt) > 0 && P.dashCD <= 0) dash();
   P.dashCD -= dt; P.throwCD -= dt; P.invuln -= dt; P.comboWin -= dt; P.throwT -= dt; P.hurtT -= dt;
   P.perfectT -= dt; P.parryT = (P.parryT || 0) - dt; P.guardT = (P.guardT || 0) - dt; P.parryCD = (P.parryCD || 0) - dt; if (P.ripoWin) { P.ripoWin.t -= dt; if (P.ripoWin.t <= 0) P.ripoWin = null; }
   P.stepCD -= dt; P.stepBonusT -= dt; P.chaseT -= dt;
@@ -9559,7 +9585,7 @@ function updatePlayer(dt) {
         G.hitstop = fin ? .1 : .05; G.shake = Math.max(G.shake, fin ? .4 : .15);
       });
     }
-    if (P.atk <= 0 && P.queued) startAttack();
+    if (P.queued && (P.atk <= 0 || (P.hitDone && P.atk < P.atkDur * .3))) startAttack();   // a buffered swing cancels the tail of the last one
   }
   if (sp && sp.kind !== 'cyclone') updateSpecial(sp, dt);
   else if (sp) {
