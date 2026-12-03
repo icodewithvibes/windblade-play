@@ -1397,6 +1397,8 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
       <label>Field of view <input type="range" id="setFov" min="45" max="80" step="1"></label>
       <label>Start camera <select id="setCam"><option value="third">Third person</option><option value="first">First person</option></select></label>
       <label>Graphics <select id="setGfx"><option value="auto">Auto (recommended)</option><option value="ultra">Ultra</option><option value="high">High</option><option value="med">Balanced</option><option value="low">Performance</option><option value="min">Lowest (Chromebook)</option></select></label>
+      <label>Show frame rate <input type="checkbox" id="setFpsHud"></label>
+      <label>Performance report <button type="button" id="setPerfRep" class="lb-mini">Run (20 s in game)</button></label>
       <label class="desk-only">Frame limit <select id="setFps"><option value="0">Uncapped</option><option value="360">360</option><option value="280">280</option><option value="240">240</option><option value="165">165</option><option value="144">144</option><option value="120">120</option><option value="60">60</option></select></label>
       <label>Colour theme <select id="setTheme"><option value="sky">Sky Shrine</option><option value="sumi">Sumi &amp; Gold</option><option value="storm">Storm Indigo</option><option value="lacquer">Crimson Lacquer</option><option value="jade">Jade Temple</option><option value="sakura">Dusk Sakura</option></select></label>
     </div></section>
@@ -1411,7 +1413,9 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
     <small>PAUSED</small><b id="pzMission"></b>
     <button data-a="resume">Resume</button>
     <button data-a="settings">Settings</button>
+    <button data-a="perf">Performance report</button>
     <div class="pz-set" id="pzSet">
+      <label>Show frame rate <input type="checkbox" id="pzFpsHud"></label>
       <label>Mouse sensitivity <input type="range" id="pzSens" min="0.3" max="2.5" step="0.05"></label>
       <label>Field of view <input type="range" id="pzFov" min="45" max="80" step="1"></label>
       <label>Invert look <input type="checkbox" id="pzInv"></label>
@@ -5185,8 +5189,96 @@ const PERF = (() => {
       el.textContent = `${Math.round(1000 / P.ema)} fps  ${P.ema.toFixed(1)} ms (js ${P.js.toFixed(1)})\n${P.tier}${P.mode === 'auto' ? ' (auto)' : ''}  scale ${P.scale.toFixed(2)}  ${RES.x}x${RES.y}\n${(gpu || 'gpu ?').slice(0, 48)}`;
     }
   };
-  addEventListener('keydown', e => { if (e.code === 'F8') { P.show = !P.show; const el = document.getElementById('perfHud'); if (el) el.style.display = P.show ? '' : 'none'; } });
+  P.showHud = on => { P.show = !!on; const el = document.getElementById('perfHud'); if (el) el.style.display = P.show ? '' : 'none'; };
+  addEventListener('keydown', e => { if (e.code === 'F8') P.showHud(!P.show); if (e.code === 'F9' && typeof DIAG !== 'undefined') DIAG.start(); });
   return P;
+})();
+/* ---- performance report (Pause > Performance report, Settings, or F9): records 20 s of normal play on this device
+   and writes a plain-text report - device, browser, GPU, frame times, the CPU / GPU split, draw calls, memory, long
+   stalls, game settings and a verdict - to copy or download and send to the developer. The last one is kept in
+   localStorage (wb_diag) so it survives a reload. */
+const DIAG = (() => {
+  const D = { rec: null, pending: false, last: localStorage.getItem('wb_diag') || '' }, LONG = [];
+  try { new PerformanceObserver(l => { for (const e of l.getEntries()) { LONG.push([e.startTime, e.duration]); if (LONG.length > 600) LONG.shift(); } }).observe({ type: 'longtask', buffered: true }); } catch (_) {}
+  const pct = (a, q) => { if (!a.length) return 0; const s = a.slice().sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(q * s.length))]; };
+  const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0, f1 = v => (+v).toFixed(1);
+  let box = null, bar = null;
+  const ui = () => {
+    if (box) return;
+    box = document.createElement('div');
+    box.style.cssText = 'position:fixed;inset:0;z-index:100000;display:none;align-items:center;justify-content:center;background:rgba(8,8,16,.6);font:500 14px system-ui;color:#f3ead2';
+    box.innerHTML = '<div style="background:#1d1828;border:2px solid #e8b830;border-radius:12px;padding:16px;width:min(760px,94vw);max-height:90vh;display:flex;flex-direction:column;gap:10px">' +
+      '<b style="font-size:17px">Performance report</b><span id="dgMsg"></span>' +
+      '<textarea id="dgTxt" readonly style="flex:1;min-height:300px;font:12px/1.35 monospace;background:#0f0c16;color:#e9e3d2;border:1px solid #4a3f5c;border-radius:6px;padding:8px;resize:none"></textarea>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap"><button id="dgCopy">Copy report</button><button id="dgSave">Download .txt</button><button id="dgAgain">Measure again</button><button id="dgClose">Close</button></div></div>';
+    document.body.appendChild(box);
+    for (const b of box.querySelectorAll('button')) b.style.cssText = 'font:700 14px system-ui;padding:9px 14px;border-radius:8px;border:0;background:#e8b830;color:#2a2030;cursor:pointer';
+    const txt = box.querySelector('#dgTxt'), msg = box.querySelector('#dgMsg');
+    box.querySelector('#dgCopy').onclick = async () => { try { await navigator.clipboard.writeText(txt.value); msg.textContent = 'Copied. Paste it into your chat with Claude.'; } catch (_) { txt.select(); document.execCommand('copy'); msg.textContent = 'Copied (or press Ctrl+C now). Paste it into your chat with Claude.'; } };
+    box.querySelector('#dgSave').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt.value], { type: 'text/plain' })); a.download = 'windblade-perf-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.txt'; a.click(); msg.textContent = 'Saved to your Downloads folder.'; };
+    box.querySelector('#dgAgain').onclick = () => { box.style.display = 'none'; if (G.state === 'pause') setPause(false); D.start(); };
+    box.querySelector('#dgClose').onclick = () => { box.style.display = 'none'; };
+    bar = document.createElement('div');
+    bar.style.cssText = 'position:fixed;left:50%;top:10px;transform:translateX(-50%);z-index:100000;display:none;font:700 13px system-ui;color:#2a2030;background:#e8b830;padding:6px 14px;border-radius:20px;pointer-events:none';
+    document.body.appendChild(bar);
+  };
+  D.show = text => { ui(); box.querySelector('#dgTxt').value = text; box.querySelector('#dgMsg').textContent = 'Copy it or download it, then send it to Claude in the chat.'; box.style.display = 'flex'; if (document.exitPointerLock) document.exitPointerLock(); };
+  D.start = (secs = 20) => {
+    if (D.rec) return; ui(); if (box) box.style.display = 'none';
+    if (G.state !== 'play') { D.pending = true; bar.textContent = 'Performance report starts when you are playing'; bar.style.display = 'block'; setTimeout(() => { if (!D.rec) bar.style.display = 'none'; }, 3000); return; }
+    const t = performance.now();
+    renderer.info.autoReset = false; renderer.info.reset();
+    D.rec = { t0: t, end: t + secs * 1000, secs, f: [], js: [], r: [], calls: [], tris: [], gpu: [], tiers: {}, long0: LONG.length ? LONG[LONG.length - 1][0] : 0, pos: [] };
+    bar.style.display = 'block';
+  };
+  D.frame = (ms, jsMs, rMs) => {
+    const R = D.rec, now = performance.now(), i = renderer.info.render;
+    R.f.push(ms); R.js.push(jsMs); R.r.push(rMs); R.calls.push(i.calls); R.tris.push(i.triangles); renderer.info.reset();
+    R.tiers[PERF.tier] = (R.tiers[PERF.tier] || 0) + 1;
+    // every ~half second: how long the GPU still needs after the frame is submitted (gl.finish blocks until it is done)
+    if (R.f.length % 30 === 15) { const g0 = performance.now(); renderer.getContext().finish(); R.gpu.push(performance.now() - g0); }
+    if (R.f.length % 60 === 0 && P && P.pos) R.pos.push(Math.round(P.pos.x) + ',' + Math.round(P.pos.z));
+    bar.textContent = `Measuring performance… keep playing normally (${Math.max(0, Math.ceil((R.end - now) / 1000))} s)`;
+    if (now > R.end) D.finish();
+  };
+  D.finish = async () => {
+    const R = D.rec; D.rec = null; renderer.info.autoReset = true; bar.style.display = 'none';
+    const n = navigator, gl = renderer.getContext(), L = [], cap = renderer.capabilities;
+    let hi = {}; try { if (n.userAgentData && n.userAgentData.getHighEntropyValues) hi = await n.userAgentData.getHighEntropyValues(['platform', 'platformVersion', 'architecture', 'model', 'bitness', 'fullVersionList']); } catch (_) {}
+    let bat = ''; try { const b = await n.getBattery(); bat = Math.round(b.level * 100) + '%' + (b.charging ? ' charging' : ' on battery'); } catch (_) {}
+    const ex = gl.getExtension('WEBGL_debug_renderer_info'), ca = gl.getContextAttributes() || {};
+    const fps = 1000 / avg(R.f), longs = LONG.filter(l => l[0] > R.t0), mem = renderer.info.memory;
+    const jsP = pct(R.js, .5), fP = pct(R.f, .5), gP = pct(R.gpu, .5);
+    let objs = 0, vis = 0; scene.traverse(o => { objs++; if (o.visible) vis++; });
+    L.push('WINDBLADE PERFORMANCE REPORT v1  ' + new Date().toISOString().slice(0, 19).replace('T', ' ') + '  ' + (window.wbDesktop ? 'desktop app' : location.host));
+    L.push('', '[device]');
+    L.push('userAgent: ' + n.userAgent);
+    L.push('platform: ' + (hi.platform || n.platform) + ' ' + (hi.platformVersion || '') + '  arch: ' + (hi.architecture || '?') + ' ' + (hi.bitness || '') + 'bit  model: ' + (hi.model || '-'));
+    if (hi.fullVersionList) L.push('browser: ' + hi.fullVersionList.map(b => b.brand + ' ' + b.version).join(', '));
+    L.push('cpu threads: ' + (n.hardwareConcurrency || '?') + '  memory: ' + (n.deviceMemory || '?') + ' GB (browser-rounded)' + (bat ? '  battery: ' + bat : '') + (n.connection ? '  net: ' + n.connection.effectiveType : ''));
+    L.push('screen: ' + screen.width + 'x' + screen.height + ' dpr ' + devicePixelRatio + '  window: ' + innerWidth + 'x' + innerHeight + (document.fullscreenElement ? ' fullscreen' : ''));
+    L.push('gpu: ' + (ex ? gl.getParameter(ex.UNMASKED_RENDERER_WEBGL) : '?') + '  vendor: ' + (ex ? gl.getParameter(ex.UNMASKED_VENDOR_WEBGL) : '?'));
+    L.push('webgl' + (cap.isWebGL2 ? 2 : 1) + '  maxTexture ' + gl.getParameter(gl.MAX_TEXTURE_SIZE) + '  precision ' + cap.precision + '  msaa ' + (ca.antialias ? 'on' : 'off') + '  desynchronized ' + !!ca.desynchronized + '  extensions ' + (gl.getSupportedExtensions() || []).length);
+    if (performance.memory) L.push('js heap: ' + (performance.memory.usedJSHeapSize / 1048576).toFixed(0) + ' MB used of ' + (performance.memory.jsHeapSizeLimit / 1048576).toFixed(0) + ' MB');
+    L.push('', '[game]');
+    L.push('graphics: ' + PERF.tier + (PERF.mode === 'auto' ? ' (auto)' : ' (set by hand)') + '  render scale ' + PERF.scale.toFixed(2) + '  canvas ' + renderer.domElement.width + 'x' + renderer.domElement.height + '  pixelRatio ' + renderer.getPixelRatio().toFixed(2) + '  fps cap ' + (SET.fps || 'none'));
+    L.push('tiers used while measuring: ' + Object.entries(R.tiers).map(([k, v]) => k + ' ' + Math.round(v / R.f.length * 100) + '%').join(', ') + '  weak ' + PERF.weak + '  veryWeak ' + PERF.veryWeak);
+    L.push('loaded in ' + f1((PERF.loadMs || 0) / 1000) + ' s  mode ' + G.mode + '  player at ' + (R.pos.length ? R.pos[0] + ' -> ' + R.pos[R.pos.length - 1] : '?') + (MS && MS.region ? '  region ' + MS.region : ''));
+    L.push('scene objects ' + objs + ' (' + vis + ' visible)  geometries ' + mem.geometries + '  textures ' + mem.textures + '  shader programs ' + (renderer.info.programs || []).length);
+    L.push('', '[frames: ' + R.f.length + ' over ' + R.secs + ' s]');
+    L.push('fps avg ' + f1(fps) + '  frame ms p50 ' + f1(fP) + '  p90 ' + f1(pct(R.f, .9)) + '  p99 ' + f1(pct(R.f, .99)) + '  worst ' + f1(Math.max(...R.f)));
+    L.push('slow frames: >33 ms ' + Math.round(R.f.filter(v => v > 33.4).length / R.f.length * 100) + '%  >50 ms ' + Math.round(R.f.filter(v => v > 50).length / R.f.length * 100) + '%  hitches >100 ms ' + R.f.filter(v => v > 100).length);
+    L.push('cpu per frame (game + draw submit): p50 ' + f1(jsP) + ' ms  p90 ' + f1(pct(R.js, .9)) + '  of which render submit p50 ' + f1(pct(R.r, .5)) + ' ms');
+    L.push('gpu still busy after submit (gl.finish): p50 ' + f1(gP) + ' ms  max ' + f1(Math.max(0, ...R.gpu)));
+    L.push('draw calls p50 ' + pct(R.calls, .5) + '  max ' + Math.max(...R.calls) + '  triangles p50 ' + Math.round(pct(R.tris, .5) / 1000) + 'k');
+    L.push('long tasks (>50 ms main-thread stalls): ' + longs.length + '  total ' + Math.round(longs.reduce((a, l) => a + l[1], 0)) + ' ms  worst ' + Math.round(Math.max(0, ...longs.map(l => l[1]))) + ' ms');
+    const idle = Math.max(0, fP - jsP - gP);
+    L.push('', '[verdict]');
+    L.push(fP < 18 ? 'smooth (60 fps class)' : jsP > fP * .6 ? 'CPU-bound: game logic + draw calls take most of the frame' : gP > fP * .35 ? 'GPU-bound: pixels / shaders take most of the frame' : 'mixed: neither CPU nor GPU fills the frame; browser / compositor wait ' + f1(idle) + ' ms');
+    D.last = L.join('\n'); try { localStorage.setItem('wb_diag', D.last); } catch (_) {}
+    D.show(D.last);
+  };
+  return D;
 })();
 // MSAA: on for every GPU except weak desktop-style ones (tile-based mobile GPUs - Mali, PowerVR, Adreno - resolve it on chip, nearly free)
 // the scene holds ~11k nodes (characters' bones, props, far NPCs that are hidden): three.js walks and recomputes all of
@@ -12492,8 +12584,10 @@ function buildPause() {
     const a = b.dataset.a;
     if (a === 'resume') setPause(false);
     else if (a === 'settings') $('pzSet').classList.toggle('on');
+    else if (a === 'perf') { setPause(false); DIAG.start(); }
     else if (a === 'lobby') { saveGame(); $('pause').style.display = 'none'; G.state = 'play'; showLobby(); }
   };
+  { const fh = $('pzFpsHud'); if (fh) { fh.checked = !!SET.fpsHud; fh.onchange = () => { SET.fpsHud = fh.checked; saveSet(); PERF.showHud(SET.fpsHud); const o = $('setFpsHud'); if (o) o.checked = SET.fpsHud; }; } }
   const sv = $('pzSens'), fv = $('pzFov'), iv = $('pzInv');
   sv.value = SET.sens; fv.value = SET.fov; iv.checked = !!SET.inv;
   const vv = $('pzVol'); vv.value = SET.vol ?? .7; vv.oninput = () => { SET.vol = +vv.value; saveSet(); SFX.vol(SET.vol); };
@@ -12626,6 +12720,8 @@ function buildLobby() {
   sv.value = SET.sens; fv.value = SET.fov; cv2.value = SET.cam; th.value = SET.theme;
   sv.oninput = () => { SET.sens = +sv.value; saveSet(); }; fv.oninput = () => { SET.fov = +fv.value; saveSet(); };
   cv2.onchange = () => { SET.cam = cv2.value; saveSet(); }; th.onchange = () => { SET.theme = th.value; saveSet(); };
+  { const fh = $('setFpsHud'); if (fh) { fh.checked = !!SET.fpsHud; fh.onchange = () => { SET.fpsHud = fh.checked; saveSet(); PERF.showHud(SET.fpsHud); const o = $('pzFpsHud'); if (o) o.checked = SET.fpsHud; }; } }
+  { const pr = $('setPerfRep'); if (pr) pr.onclick = () => { DIAG.pending = true; pr.textContent = 'Starts when you play'; }; }
   { const fx = $('setFps'); if (fx) { fx.closest('label').style.display = window.wbDesktop ? '' : 'none'; fx.value = String(SET.fps || 0); fx.onchange = () => { SET.fps = +fx.value; saveSet(); }; } }
   { const gx = $('setGfx'); if (gx) { gx.value = SET.gfx || 'auto'; gx.onchange = () => { SET.gfx = gx.value; saveSet(); PERF.setMode(SET.gfx); const pg = $('pzGfx'); if (pg) pg.value = SET.gfx; }; } }
 }
@@ -12766,7 +12862,8 @@ function loop(now) {
   // desktop frame limit (the desktop shell runs without vsync, so the frame rate is otherwise uncapped)
   if (SET.fps > 0 && now - last < 1000 / SET.fps - .4) return;
   const t0 = performance.now();
-  PERF.tick(now - last);
+  const frameMs = now - last;
+  PERF.tick(frameMs);
   if (PERF.frame % 10 === 0) grassCull();
   const raw = Math.min(.05, (now - last) / 1000); last = now;
   G.slowT -= raw;
@@ -12797,17 +12894,22 @@ function loop(now) {
   if (HOUSE) HOUSE.tick(dt);
   if (WBA && P && G.state !== 'build') WBA.update(G.state === 'play' && G.hitstop > 0 ? 0 : dt, P);
   if (G.state !== 'build' && G.state !== 'cook') updateCamera(raw);
+  const tR = performance.now();
   if (G.state === 'cook' && COOK) { COOK.update(raw, innerWidth / innerHeight); renderer.render(COOK.scene, COOK.camera); }
   else { camera.updateMatrixWorld(); OCEAN.update(); cellCull(); charCull(); if (window.LookDev && LookDev.active) LookDev.render(); else renderer.render(scene, camera); charUncull(); }
   if (G.state === 'skills') renderSkillPreview(raw);
-  PERF.js += (performance.now() - t0 - PERF.js) * .05;
+  const tE = performance.now();
+  PERF.js += (tE - t0 - PERF.js) * .05;
+  if (DIAG.rec) DIAG.frame(frameMs, tE - t0, tE - tR);
+  else if (DIAG.pending && G.state === 'play') { DIAG.pending = false; DIAG.start(); }
 }
 if (window.LookDev && !window.__LD_OFF) LookDev.init(renderer, scene, camera, { sun, CEL, FOG, clouds, inkMats: () => Object.values(inkCache), state: () => G.state, fp: () => cam.fp,  groundY: (x, z) => gy(x, z), blobs: () => [P, M].concat(enemies, allies).filter(e => e && e.pos && !e.dead && (!e.ch || e.ch.root.visible !== false)) });
-PERF.setMode(SET.gfx || 'auto');
+PERF.setMode(SET.gfx || 'auto'); PERF.showHud(!!SET.fpsHud);
 requestAnimationFrame(loop);
 
 G.ryo = +(localStorage.getItem('wb_ryo') || 0);
 loadAssets().then(() => {
+  PERF.loadMs = performance.now();
   { const bt = $('boot'); if (bt) bt.remove(); }
   $('ryo').textContent = '両 ' + G.ryo.toLocaleString();
   inkMat(INK.char, 'shadow').uniforms.ic.value.set(0x9b5de5);   // shadow clones get violet ink
@@ -13106,7 +13208,7 @@ const MP = (() => {
 
 MP.init();
 window.MP = MP;
-window.__G = G; window.__get = () => ({ P, M, enemies }); window.__dbg = { PERF, SET, renderer, scene, camera, toggleMap, BOATS, boardBoat, leaveBoat, WIND, waterY, DOCKS, get FLORA_IM() { return FLORA_IM; }, TREES, GRASS_CH, TREE_CHUNKS, INK_SC, SCEN_SH, get RES() { return RES; }, get HOUSE() { return HOUSE; }, get WBA() { return WBA; }, get COOK() { return COOK; }, openCook, eatItem, buildGrill, INV, addItem, takeItem, toggleBag, openBuilder, interactTarget, syncHome, MS, MISSIONS, advance, setFocus, spawnEnemyAt, talk, nextLine, cam, get P() { return P; }, spawnEnemy, moveF, moveE, moveR, awaken, toggleLock, jump, attack, throwStar, startWave, start, showSelect, showLobby, setPause, saveGame, loadGame, enemies, fx, VFX, CYC, parry, perfectParry, startRiposte, RACE, startRace, wallAhead, FLORA, FLORA_IM, CHESTS, openChest, PROPGEO, FXG, slashArc, vfx, FXPAL, jumpFx, dashBurst, launchMode, setFP, SET, allies, colliders, groundH, gy, enterPerch, nearTree, colTop, PROP_SPOTS, BUSHES, gainXP, PROG, setWeapon, WEAPKIT, WEAPONS, drawBow, looseBow, weaponTick, projs, loop, camera, renderer, scene, wmGain, wmLvl, curW, ufo: ufoStart, get UFO() { return UFO; }, MOUNTS, MSAVE, mkMount, rideOn, dismount, whistle, tamed, mountTick, get TAME() { return TAME; }, VILLAGERS, SIDE, villagerTalk, playCine, cineSkip, get ACT() { return ACT; }, actStartLocal, actEnd, actSetIt, actMsg, BOARD, startFishing, stopFishing, fishKey, get FS() { return FS; }, FISH, sellFish, FISHLOG, cineOpening, cineBoss, cineBell, cineFinale, cineTalkGen, get CINE() { return CINE; }, BOSSES, LINES, MS_: () => MS, updateMissions, sideJob, sideReady, villagerTick, PERF, GRASS_CH, get TREES() { return TREES; }, TREE_CHUNKS, AVATAR, CR, openCreator, closeCreator, crTab, crRandom, setFighter };
+window.__G = G; window.__get = () => ({ P, M, enemies }); window.__dbg = { PERF, DIAG, SET, renderer, scene, camera, toggleMap, BOATS, boardBoat, leaveBoat, WIND, waterY, DOCKS, get FLORA_IM() { return FLORA_IM; }, TREES, GRASS_CH, TREE_CHUNKS, INK_SC, SCEN_SH, get RES() { return RES; }, get HOUSE() { return HOUSE; }, get WBA() { return WBA; }, get COOK() { return COOK; }, openCook, eatItem, buildGrill, INV, addItem, takeItem, toggleBag, openBuilder, interactTarget, syncHome, MS, MISSIONS, advance, setFocus, spawnEnemyAt, talk, nextLine, cam, get P() { return P; }, spawnEnemy, moveF, moveE, moveR, awaken, toggleLock, jump, attack, throwStar, startWave, start, showSelect, showLobby, setPause, saveGame, loadGame, enemies, fx, VFX, CYC, parry, perfectParry, startRiposte, RACE, startRace, wallAhead, FLORA, FLORA_IM, CHESTS, openChest, PROPGEO, FXG, slashArc, vfx, FXPAL, jumpFx, dashBurst, launchMode, setFP, SET, allies, colliders, groundH, gy, enterPerch, nearTree, colTop, PROP_SPOTS, BUSHES, gainXP, PROG, setWeapon, WEAPKIT, WEAPONS, drawBow, looseBow, weaponTick, projs, loop, camera, renderer, scene, wmGain, wmLvl, curW, ufo: ufoStart, get UFO() { return UFO; }, MOUNTS, MSAVE, mkMount, rideOn, dismount, whistle, tamed, mountTick, get TAME() { return TAME; }, VILLAGERS, SIDE, villagerTalk, playCine, cineSkip, get ACT() { return ACT; }, actStartLocal, actEnd, actSetIt, actMsg, BOARD, startFishing, stopFishing, fishKey, get FS() { return FS; }, FISH, sellFish, FISHLOG, cineOpening, cineBoss, cineBell, cineFinale, cineTalkGen, get CINE() { return CINE; }, BOSSES, LINES, MS_: () => MS, updateMissions, sideJob, sideReady, villagerTick, PERF, GRASS_CH, get TREES() { return TREES; }, TREE_CHUNKS, AVATAR, CR, openCreator, closeCreator, crTab, crRandom, setFighter };
 })();
 </script>
 <script>/* =====================================================================
