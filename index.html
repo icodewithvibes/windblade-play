@@ -5345,9 +5345,39 @@ function makeTreeKind(name, leaf, opts = {}) {
   const trunkParts = [], leafParts = [];
   const lean = opts.lean || .5, h = opts.h || 3.4;
   trunkParts.push({ g: taperTube([[0, -.3, 0], [lean * .2, h * .35, 0], [lean * .6, h * .7, .1], [lean * .4, h, .2]], .34, .12) });
-  const branches = opts.pine ? [] : [[1.1, h * .72, .4], [-1, h * .78, -.3], [.2, h * .85, -1.1]];
-  for (const [bx, by, bz] of branches) trunkParts.push({ g: taperTube([[lean * .5, by - .5, 0], [bx * .6 + lean * .3, by + .2, bz * .6], [bx, by + .6, bz]], .13, .04, 6, 6) });
   const top = new V3(lean * .4, h + .6, .2);
+  // limbs: one per canopy clump, growing out of the trunk and reaching into it, each with a forked side twig;
+  // a few bare twigs poke past the leaves so the silhouette reads as branches, not a lollipop
+  if (!opts.pine) {
+    let sd = (opts.seed || 0) * 9.13 + 1; const rr = (a, b) => { sd = (sd * 16807) % 2147483647; return a + (b - a) * (sd % 10000) / 10000; };
+    const tc = new THREE.CatmullRomCurve3([[0, -.3, 0], [lean * .2, h * .35, 0], [lean * .6, h * .7, .1], [lean * .4, h, .2]].map(p => new V3(...p)));
+    const tAt = y => { const q = tc.getPoint(Math.min(1, Math.max(0, (y + .3) / (h + .3)))); return [q.x, q.y, q.z]; };
+    const cl = opts.clumps || [[0, .4, 0, 1.75], [1.15, -.1, .4, 1.25], [-1.05, 0, -.4, 1.3], [.2, -.2, -1.1, 1.2], [-.3, -.3, 1.0, 1.15], [.3, 1.2, .1, 1.1]];
+    const bare = cl.length < 2;
+    const limbs = bare ? [[1.3, .1, .5, .8], [-1.2, .3, -.4, .7], [.3, .6, -1.2, .6], [-.4, -.4, 1.1, .7], [.9, -.8, -.7, .6], [-.9, -.6, .8, .5]].map(([x, y, z, r]) => [x, y, z, r]) : cl;
+    limbs.forEach(([x, y, z, r], i) => {
+      if (!bare && i === 0) return;                                   // the top clump sits on the leader
+      const by = bare ? Math.max(h * .45, h * (.55 + rr(-.08, .12)) + y * .35) : h * rr(.4, .55), base = tAt(by);
+      const tip = [top.x + x * .78, top.y + y - (bare ? 0 : .25), top.z + z * .78];
+      const mid = bare ? [base[0] + (tip[0] - base[0]) * .45, base[1] + (tip[1] - base[1]) * .7 + .15, base[2] + (tip[2] - base[2]) * .45]
+        : [base[0] + (tip[0] - base[0]) * .7, base[1] + (tip[1] - base[1]) * .35, base[2] + (tip[2] - base[2]) * .7];
+      trunkParts.push({ g: taperTube([base, mid, tip], bare ? .12 : .14, .04, 6, 8) });
+      // side fork from the middle of the limb
+      const sa = rr(0, TAU), fl = r * .55;
+      const f0 = [mid[0], mid[1], mid[2]], f1 = [mid[0] + Math.cos(sa) * fl * .5, mid[1] + fl * .45, mid[2] + Math.sin(sa) * fl * .5], f2 = [mid[0] + Math.cos(sa) * fl, mid[1] + fl * .6, mid[2] + Math.sin(sa) * fl];
+      trunkParts.push({ g: taperTube([f0, f1, f2], .055, .018, 5, 4) });
+      // twig poking out past the clump edge
+      const d = Math.hypot(x, z) || 1, ox = x / d, oz = z / d;
+      const t0 = [tip[0] - ox * .2, tip[1] - .1, tip[2] - oz * .2], t2 = [tip[0] + ox * (r * 1.15 + .45), tip[1] + rr(-.35, .2), tip[2] + oz * (r * 1.15 + .45)];
+      trunkParts.push({ g: taperTube([t0, [(t0[0] + t2[0]) / 2, (t0[1] + t2[1]) / 2 + .12, (t0[2] + t2[2]) / 2], t2], .045, .012, 4, 5) });
+    });
+  } else {
+    // pine: short whorled stubs between the tiers
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+      const a = j * TAU / 4 + i * .7, y = h * .4 + i * 1.05, L = 1.5 - i * .3;
+      trunkParts.push({ g: taperTube([[top.x * .7, y, top.z * .7], [top.x * .7 + Math.cos(a) * L * .5, y + .05, top.z * .7 + Math.sin(a) * L * .5], [top.x * .7 + Math.cos(a) * L, y - .15, top.z * .7 + Math.sin(a) * L]], .07, .02, 4, 4) });
+    }
+  }
   if (opts.pine) {
     for (let i = 0; i < 4; i++) leafParts.push({ g: blob(1.9 - i * .38, 3, .28, 2.2, i * 3.1, .55), m: M4(top.x, h * .45 + i * 1.05, top.z, 0, i, 0) });
   } else {
