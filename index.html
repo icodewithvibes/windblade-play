@@ -1357,7 +1357,7 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
   <div id="chasePrompt" class="hint ol">SPACE — SKY CHASE!</div>
   <div id="cross"></div>
   <div id="help" class="ol"></div>
-  <div id="wmap"><div class="frame"><div class="ttl">THE WINDBLADE VALLEY</div><canvas width="760" height="760"></canvas><div class="hint">M or Esc to close</div></div></div>
+  <div id="wmap"><div class="frame"><div class="ttl">THE ISLE OF WINDBLADE</div><canvas width="760" height="760"></canvas><div class="hint">M or Esc to close</div></div></div>
   <div id="escq">Keep holding Esc to quit<i></i></div>
   <div id="lock">Mouse steers the camera · click to capture the cursor</div>
 </div>
@@ -5534,8 +5534,8 @@ function colNear(x, z) {
   }
   return COLG.get(Math.floor(x / COLCELL) * 65536 + Math.floor(z / COLCELL)) || _colNone;
 }
-const ARENA = 236;   // edge of the valley
-const SEA_MAX = 640;  // how far out the open sea goes
+const ARENA = 236;   // the old valley (spawn radius for its wildlife and mounts)
+const SEA_MAX = 1000; // boats may sail this far from the island's middle
 const _h2 = (x, z) => { const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453; return s - Math.floor(s); };
 function vnoise(x, z) {
   const ix = Math.floor(x), iz = Math.floor(z), fx = x - ix, fz = z - iz, ux = fx * fx * (3 - 2 * fx), uz = fz * fz * (3 - 2 * fz);
@@ -5544,53 +5544,233 @@ function vnoise(x, z) {
 }
 const fbm2 = (x, z) => vnoise(x, z) * .5 + vnoise(x * 2.03 + 5.2, z * 2.03 - 1.3) * .3 + vnoise(x * 4.1 - 2.7, z * 4.1 + 8.1) * .2;
 const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+/* ================= the island (design/roads/world.json, the map design; world_layout.md section 6) =================
+   One ~1180 x 1070 m island: the old valley in the middle, mountains along the north, Kasumi Terraces and Kite
+   Plateau east, the cedar wood, Ashen Caldera and West Watch west, the harbor and Reedmere Marsh south, small
+   islands offshore. The height is built from layers in a fixed order (coast mask, rolling hills, ridged mountains,
+   mesa, caldera, region flats, terraces, river beds, lake) and baked once into a 2 m heightfield; gy() reads that. */
+const lerpN = (a, b, t) => a + (b - a) * t;
+const ridge = n => 1 - Math.abs(2 * n - 1);
+const fbmR = (x, z) => ridge(vnoise(x, z)) * .55 + ridge(vnoise(x * 2.1 + 3, z * 2.1 - 7)) * .3 + vnoise(x * 4.3, z * 4.3) * .15;
+const WORLD = {
+  coast: [[-560, -300], [-480, -470], [-300, -545], [-80, -565], [120, -535], [330, -505], [500, -405], [585, -220], [565, -20], [595, 160],
+    [525, 335], [385, 425], [225, 475], [60, 505], [-120, 480], [-260, 432], [-420, 362], [-545, 220], [-585, 40], [-595, -140]],
+  isles: [{ x: -430, z: 585, rx: 48, rz: 36, rot: -20 }, { x: 440, z: 560, rx: 30, rz: 22, rot: 15 }, { x: 495, z: 600, rx: 20, rz: 15, rot: 40 },
+    { x: 392, z: 612, rx: 16, rz: 12, rot: 0 }, { x: 720, z: -40, rx: 20, rz: 16, rot: 10 }],
+  mountains: [[-470, -400, 70], [-390, -470, 82], [-250, -470, 78], [-150, -470, 88], [-60, -420, 95], [40, -470, 84], [140, -470, 80], [300, -440, 74],
+    [430, -380, 64], [-200, -380, 60], [120, -380, 58], [-480, -290, 52], [500, -300, 50], [-140, -300, 46], [160, -280, 44]],
+  rivers: [
+    { id: 'ribbon', name: 'Ribbon River', w: 7, src: 70, end: -1.2, pts: [[212, -470], [232, -385], [250, -300], [246, -230], [222, -140], [206, -50], [178, 35], [122, 108], [62, 152]] },
+    { id: 'silkrun', name: 'Silkrun', w: 6, src: -1.2, end: -3, pts: [[40, 192], [72, 240], [130, 280], [200, 322], [248, 385], [262, 470]] },
+    { id: 'ashbrook', name: 'Ashbrook', w: 4, src: 26, end: -3, pts: [[-372, -205], [-332, -100], [-300, 0], [-305, 70], [-330, 130], [-372, 190], [-420, 290], [-445, 385]] }],
+  sky: { x: 40, z: -330, rx: 58, rz: 40, y: 170 }
+};
+for (const I of WORLD.isles) { I.rot *= PI / 180; I.c = Math.cos(I.rot); I.s = Math.sin(I.rot); }
 const REGIONS = {
   village: { x: 0, z: 0, r: 50, h: 0, name: 'Windblade Village', sub: 'home of the last Gale school' },
   bamboo: { x: 125, z: -70, r: 42, h: 5, name: 'Whispering Bamboo', sub: 'where the Jade Bell hangs' },
   ruins: { x: -138, z: 42, r: 40, h: 3, name: 'Ember Ruins', sub: 'the old Kiln clan forge' },
   shrine: { x: 34, z: 145, r: 40, h: 1, name: 'Silk Lake Shrine', sub: 'the weavers’ sanctuary' },
-  fortress: { x: -40, z: -165, r: 36, h: 17, name: 'Hollow Mask Fortress', sub: 'the masks’ mountain hold' }
+  fortress: { x: -40, z: -165, r: 36, h: 17, name: 'Hollow Mask Fortress', sub: 'the masks’ mountain hold' },
+  terraces: { x: 320, z: 40, r: 55, h: 8, name: 'Kasumi Terraces', sub: 'rice steps above the Ribbon' },
+  harbor: { x: -90, z: 400, r: 45, h: 1.5, name: 'Gullwake Harbor', sub: 'boats, salt and gossip' },
+  reedmere: { x: 230, z: 330, r: 55, h: 0, name: 'Reedmere Marsh', sub: 'herons, reeds and boardwalks' },
+  cedar: { x: -330, z: 190, r: 70, h: 6, name: 'Old Cedar Wood', sub: 'the Grandfather Cedar keeps watch' },
+  caldera: { x: -380, z: -260, r: 55, h: 24, noFlat: true, name: 'Ashen Caldera', sub: 'the mountain that still smokes' },
+  kite: { x: 345, z: -270, r: 55, h: 42, noFlat: true, name: 'Kite Plateau', sub: 'where the wind is caught' },
+  windcall: { x: -60, z: -420, r: 22, h: 95, name: 'Windcall Peak', sub: 'the highest shrine of the Gale' },
+  westwatch: { x: -500, z: 60, r: 18, h: 14, name: 'West Watch', sub: 'a tower over the western sea' },
+  turtle: { x: -430, z: 585, r: 40, h: 6, name: 'Turtle Isle', sub: 'a hermit and his tea' },
+  lantern: { x: 440, z: 560, r: 30, h: 3, name: 'Lantern Isles', sub: 'the tide shrine of the old wind priests' },
+  gull: { x: 720, z: -40, r: 18, h: 22, name: 'Gull Rock', sub: 'a sea arch full of nests' }
 };
-const PATHS = [['village', 'bamboo'], ['village', 'ruins'], ['village', 'shrine'], ['village', 'fortress'], ['bamboo', 'fortress']];
-function pathDist(x, z) {
-  let best = 1e9;
-  for (const [a, b] of PATHS) {
-    const A = REGIONS[a], B = REGIONS[b], abx = B.x - A.x, abz = B.z - A.z, L2 = abx * abx + abz * abz, L = Math.sqrt(L2);
-    const t = clamp(((x - A.x) * abx + (z - A.z) * abz) / L2, 0, 1), off = Math.sin(t * PI * 2) * 9;
-    best = Math.min(best, Math.hypot(x - (A.x + abx * t - abz / L * off), z - (A.z + abz * t + abx / L * off)));
+// the road network (world.json): highways, farm tracks, trails, stepping stones, stairs; boardwalks and causeways
+// get their own decks later. pathDist() is the distance to the nearest road's dirt edge zone (a highway reads 1.2 m
+// "closer" than a track, a trail 1.2 m further), baked with the heightfield so it is one lookup.
+const ROADS = [
+    ['H1', 'highway', [[-90, 375], [-72, 300], [-34, 222], [-16, 140], [-6, 62], [0, 32]]],
+    ['H1n', 'highway', [[0, -32], [-8, -80], [-28, -122], [-38, -140]]],
+    ['H2w', 'highway', [[-168, 44], [-205, 52], [-255, 64], [-304, 72], [-360, 84], [-420, 86], [-485, 66]]],
+    ['H2m', 'highway', [[-32, 8], [-62, 16], [-110, 34]]],
+    ['H2e', 'highway', [[32, 2], [90, 14], [150, 24], [182, 30], [232, 38], [268, 40]]],
+    ['F1', 'track', [[26, -20], [60, -40], [92, -56]]],
+    ['F2', 'track', [[14, 32], [24, 70], [30, 105]]],
+    ['F3', 'track', [[98, -102], [52, -140], [-4, -162]]],
+    ['F4', 'track', [[268, 40], [290, 6], [332, -18], [372, 8], [384, 58], [344, 92], [296, 84], [268, 40]]],
+    ['F5', 'track', [[330, 94], [310, 170], [282, 240], [258, 290]]],
+    ['F6', 'track', [[-128, 392], [-200, 352], [-262, 300], [-292, 256]]],
+    ['F7', 'track', [[-168, 12], [-212, -40], [-252, -100], [-292, -160], [-318, -200]]],
+    ['F8', 'track', [[-130, 410], [-205, 428], [-285, 422]]],
+    ['P1', 'trail', [[-292, 256], [-318, 226], [-344, 205], [-382, 168], [-356, 124], [-310, 112], [-300, 74]]],
+    ['P2', 'trail', [[150, -100], [192, -160], [214, -220], [236, -255]]],
+    ['P3', 'trail', [[52, -140], [70, -200], [62, -262]]],
+    ['P4', 'trail', [[-110, 420], [-140, 450], [-162, 462]]],
+    ['G1', 'stones', [[60, 140], [64, 152], [58, 164], [62, 176], [54, 188]]],
+    ['G2', 'stones', [[-338, 492], [-350, 506], [-362, 520]]],
+    ['G3', 'stones', [[462, 572], [478, 588]]],
+    ['G4', 'stones', [[418, 575], [402, 600]]],
+    ['B1', 'boardwalk', [[66, 160], [92, 220], [110, 296], [160, 330], [210, 336]]],
+    ['B2', 'boardwalk', [[210, 336], [248, 300], [282, 330], [262, 372], [226, 380], [210, 336]]],
+    ['B3', 'boardwalk', [[262, 372], [280, 412], [290, 450]]],
+    ['S1', 'stair', [[-40, -200], [-18, -250], [-62, -290], [-24, -330], [-72, -366], [-44, -396], [-60, -410]]],
+    ['S2', 'stair', [[-318, -200], [-338, -222], [-332, -240], [-348, -252]]],
+    ['S3', 'stair', [[340, -14], [346, -60], [328, -110], [356, -150], [338, -200], [336, -214]]],
+    ['C1', 'causeway', [[-285, 422], [-312, 460], [-338, 492]]],
+    ['C1b', 'causeway', [[-362, 520], [-392, 552], [-410, 568]]]
+].map(([id, type, pts]) => ({ id, type, pts, pl: crPts(pts, 8, false) }));
+const ROAD_OFF = { highway: -1.2, track: 0, trail: 1.2, stones: 1.8, stair: 1 };
+const ROAD_HASH = new Map();
+for (const R of ROADS) { if (!(R.type in ROAD_OFF)) continue;
+  for (let k = 0; k < R.pl.length - 1; k++) {
+    const [ax, az] = R.pl[k], [bx, bz] = R.pl[k + 1], M = 16;
+    for (let i = Math.floor((Math.min(ax, bx) - M) / 32); i <= Math.floor((Math.max(ax, bx) + M) / 32); i++)
+      for (let j = Math.floor((Math.min(az, bz) - M) / 32); j <= Math.floor((Math.max(az, bz) + M) / 32); j++) {
+        const key = i * 4096 + j; let L = ROAD_HASH.get(key); if (!L) ROAD_HASH.set(key, L = []); L.push([R, k]);
+      } } }
+function roadDistRaw(x, z) {
+  const L = ROAD_HASH.get(Math.floor(x / 32) * 4096 + Math.floor(z / 32)); if (!L) return 40;
+  let best = 40;
+  for (const [R, k] of L) {
+    const [ax, az] = R.pl[k], [bx, bz] = R.pl[k + 1], ex = bx - ax, ez = bz - az, u = clamp(((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez), 0, 1);
+    const q = Math.hypot(x - ax - ex * u, z - az - ez * u) + ROAD_OFF[R.type]; if (q < best) best = q;
   }
   return best;
+}
+function pathDist(x, z) {
+  const B = typeof BAKE === 'undefined' ? null : BAKE; if (!B) return roadDistRaw(x, z);
+  const fx = (x - B.X0) * .5, fz = (z - B.Z0) * .5, i = Math.floor(fx), j = Math.floor(fz);
+  if (i < 0 || j < 0 || i >= B.NX - 1 || j >= B.NZ - 1) return 40;
+  const u = fx - i, v = fz - j, k = j * B.NX + i, D = B.RD;
+  return (D[k] * (1 - u) + D[k + 1] * u) * (1 - v) + (D[k + B.NX] * (1 - u) + D[k + B.NX + 1] * u) * v;
 }
 const LAKE = { x: 34, z: 168, r: 20 };
-/* ================= the sea =================
-   The valley is an island: outside the mountain ring the slopes drop into sea cliffs, and on the east side the ring
-   opens into a beach (Gale Cove) facing three offshore islands you reach by boat. SEA_Y is the calm sea level; waves
-   ride on it (waveH, shared by the ocean shader, swimming and boats). */
-const SEA_Y = -.6;
-const ISLES = {
-  gull: { x: 300, z: 62, r: 26, h: 7, name: 'Gull Rock', sub: 'a lighthouse no one has lit' },
-  lantern: { x: 382, z: 214, r: 46, h: 12, name: 'Lantern Isle', sub: 'the tide shrine of the old wind priests' },
-  turtle: { x: 248, z: 342, r: 34, h: 4.5, name: 'Turtle Atoll', sub: 'white sand and a wreck that still creaks' }
-};
-const PLACES = Object.assign({}, REGIONS, ISLES, { cove: { x: 160, z: 77, r: 34, name: 'Gale Cove', sub: 'where the valley meets the sea' } });
-const COAST_A = .45;   // the beach faces this way (radians, atan2(z, x))
-function coastArc(x, z) { const a = Math.atan2(z, x), da = Math.abs(((a - COAST_A + PI) % TAU + TAU) % TAU - PI); return 1 - sstep(.42, .62, da); }
-function beachR(x, z) { return 186 + (fbm2(x * .02 + 40, z * .02) - .5) * 26; }
-function isleH(x, z) {
-  let best = -99;
-  for (const k in ISLES) {
-    const I = ISLES[k], d = Math.hypot(x - I.x, z - I.z); if (d > I.r * 1.6) continue;
-    const e = d / I.r, top = I.h + (fbm2(x * .04 + I.x, z * .04) - .5) * 5 * (1 - sstep(.3, .8, e));
-    // plateau -> sand shelf just above the water -> shallows -> sea floor
-    let h = top + (SEA_Y + .45 - top) * sstep(.42, .92, e);
-    h += (SEA_Y - 11 - h) * sstep(1.0, 1.55, e);
-    best = Math.max(best, h);
+const SEA_Y = -.6, SEA_FLOOR = -9;
+const ISLES = { gull: REGIONS.gull, lantern: REGIONS.lantern, turtle: REGIONS.turtle };
+const PLACES = Object.assign({}, REGIONS);
+// Catmull-Rom through the design's control points (the same curve gen_map.py draws)
+function crPts(P, n, closed) {
+  const m = P.length, out = [], segs = closed ? m : m - 1, at = i => closed ? P[(i % m + m) % m] : P[clamp(i, 0, m - 1)];
+  for (let i = 0; i < segs; i++) {
+    const p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2);
+    for (let k = 0; k < n; k++) { const t = k / n, t2 = t * t, t3 = t2 * t;
+      out.push([0, 1].map(j => .5 * (2 * p1[j] + (-p0[j] + p2[j]) * t + (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * t2 + (-p0[j] + 3 * p1[j] - 3 * p2[j] + p3[j]) * t3))); }
+  }
+  out.push(closed ? out[0].slice() : P[m - 1].slice());
+  return out;
+}
+// signed distance to the main coastline (< 0 on the island), on an 8 m grid
+const COASTF = (() => {
+  const pl = crPts(WORLD.coast, 8, true), X0 = -760, Z0 = -720, C = 8, NX = 210, NZ = 196, d = new Float32Array(NX * NZ);
+  for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
+    const x = X0 + i * C, z = Z0 + j * C; let m = 1e9, inside = false;
+    for (let k = 0; k < pl.length - 1; k++) {
+      const [ax, az] = pl[k], [bx, bz] = pl[k + 1], ex = bx - ax, ez = bz - az, t = clamp(((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez), 0, 1);
+      const dx = x - ax - ex * t, dz = z - az - ez * t, q = dx * dx + dz * dz; if (q < m) m = q;
+      if ((az > z) !== (bz > z) && x < ax + (z - az) / (bz - az) * ex) inside = !inside;
+    }
+    d[j * NX + i] = inside ? -Math.sqrt(m) : Math.sqrt(m);
+  }
+  return { X0, Z0, C, NX, NZ, d };
+})();
+function coastD(x, z) {
+  const F = COASTF, fx = (x - F.X0) / F.C, fz = (z - F.Z0) / F.C, i = Math.floor(fx), j = Math.floor(fz);
+  if (i < 0 || j < 0 || i >= F.NX - 1 || j >= F.NZ - 1) return 400;
+  const u = fx - i, v = fz - j, k = j * F.NX + i, D = F.d;
+  return (D[k] * (1 - u) + D[k + 1] * u) * (1 - v) + (D[k + F.NX] * (1 - u) + D[k + F.NX + 1] * u) * v;
+}
+const coastDw = (x, z) => coastD(x, z) + (fbm2(x * .02, z * .02) - .5) * 40;   // wobbled, so beaches are not polygonal
+function isleLand(x, z) {
+  let best = 0;
+  for (const I of WORLD.isles) {
+    const dx = x - I.x, dz = z - I.z; if (dx * dx + dz * dz > I.rx * I.rx * 2.6) continue;
+    const lx = dx * I.c + dz * I.s, lz = -dx * I.s + dz * I.c, e = Math.hypot(lx / I.rx, lz / I.rz) + (fbm2(x * .05 + I.x, z * .05) - .5) * .4 + (fbm2(x * .17, z * .17 + I.z) - .5) * .18;
+    best = Math.max(best, 1 - sstep(.75, 1.25, e));
   }
   return best;
 }
-// 0 on land, 1 where the open sea is (used by the ocean mask, spawns and the world edge)
-function seaAt(x, z) { const d = Math.hypot(x, z); if (d > 252) return 1; const a = coastArc(x, z); return a > .5 && d > beachR(x, z) - 4 ? 1 : 0; }
-const dryLand = (x, z, m = .7) => gy(x, z) > SEA_Y + m;
+// rivers: sampled splines, a 32 m segment hash for distance queries, and a bed that only ever falls downstream
+const RIVERS = WORLD.rivers.map(R => {
+  const pl = crPts(R.pts, 8, false), cum = [0];
+  for (let k = 1; k < pl.length; k++) cum.push(cum[k - 1] + Math.hypot(pl[k][0] - pl[k - 1][0], pl[k][1] - pl[k - 1][1]));
+  return Object.assign({}, R, { pl, cum, len: cum[cum.length - 1], bed: null });
+});
+const RIV_HASH = new Map();
+for (const R of RIVERS) for (let k = 0; k < R.pl.length - 1; k++) {
+  const [ax, az] = R.pl[k], [bx, bz] = R.pl[k + 1], M = 7 + R.w * 1.5;
+  for (let i = Math.floor((Math.min(ax, bx) - M) / 32); i <= Math.floor((Math.max(ax, bx) + M) / 32); i++)
+    for (let j = Math.floor((Math.min(az, bz) - M) / 32); j <= Math.floor((Math.max(az, bz) + M) / 32); j++) {
+      const key = i * 4096 + j; let L = RIV_HASH.get(key); if (!L) RIV_HASH.set(key, L = []); L.push([R, k]);
+    }
+}
+const _rq = { d: 0, bed: 0, R: null, t: 0 };
+function riverNear(x, z) {
+  const L = RIV_HASH.get(Math.floor(x / 32) * 4096 + Math.floor(z / 32)); if (!L) return null;
+  let best = 1e9, bR = null, bk = 0, bu = 0;
+  for (const [R, k] of L) {
+    const [ax, az] = R.pl[k], [bx, bz] = R.pl[k + 1], ex = bx - ax, ez = bz - az, u = clamp(((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez), 0, 1);
+    const q = Math.hypot(x - ax - ex * u, z - az - ez * u); if (q < best) { best = q; bR = R; bk = k; bu = u; }
+  }
+  if (!bR || best > 7 + bR.w * 1.5) return null;
+  _rq.d = best; _rq.R = bR; _rq.t = (bR.cum[bk] + (bR.cum[bk + 1] - bR.cum[bk]) * bu) / bR.len;
+  _rq.bed = bR.bed ? lerpN(bR.bed[bk], bR.bed[bk + 1], bu) : 0;
+  return _rq;
+}
+function gyRaw(x, z, noRiver) {
+  // 1. land: the main coast (wobbled) or one of the small islands
+  const cm = coastDw(x, z), main = 1 - sstep(-30, 20, cm), il = cm > -10 ? isleLand(x, z) : 0, land = Math.max(main, il);
+  if (land <= 0) return SEA_FLOOR;
+  // 2. rolling hills, calm around the village
+  let h = ((fbm2(x * .011 + 3.1, z * .011 - 7.3) - .42) * 26 + (fbm2(x * .05, z * .05) - .5) * 2.4) * sstep(38, 105, Math.hypot(x, z));
+  // 3. mountains: ridged noise under Gaussian masks around the design's peaks
+  let m = 0;
+  for (const M of WORLD.mountains) { const dx = x - M[0], dz = z - M[1], s = 40 + M[2] * .7, q = (dx * dx + dz * dz) / (2 * s * s); if (q < 7) { const v = M[2] * Math.exp(-q); if (v > m) m = v; } }
+  if (m > .3) h += m * (.55 + .45 * fbmR(x * .012, z * .012));
+  // 4. Kite Plateau: a flat top 42 m up with a 7 m cliff band
+  const dk = Math.hypot(x - 345, z + 270);
+  if (dk < 110) h = Math.max(h, 42 * sstep(63, 55, dk + (fbm2(x * .028 + 7, z * .028) - .5) * 34 + (fbm2(x * .13, z * .13) - .5) * 7));
+  // 5. Ashen Caldera: a raised rim, then the flat crater floor
+  const dc = Math.hypot(x + 380, z + 260);
+  if (dc < 150) { h += 26 * Math.exp(-(((dc - 55) / 16) ** 2)); h = lerpN(24, h, sstep(28, 42, dc)); }
+  // 6. regions flatten toward their height; Kasumi gets rice-terrace steps
+  for (const k in REGIONS) { const R = REGIONS[k]; if (R.noFlat) continue; const rd = Math.hypot(x - R.x, z - R.z); if (rd < R.r * 1.5) h += (R.h - h) * (1 - sstep(R.r * .7, R.r * 1.5, rd)); }
+  const dtr = Math.hypot(x - 320, z - 40);
+  if (dtr < 85) { const w = 1 - sstep(60, 85, dtr), f = h / 1.6, k = Math.floor(f); h = lerpN(h, (k + sstep(.82, 1, f - k)) * 1.6, w); }
+  if (il > main) h = Math.max(h, 2.5);
+  h = Math.max(h, -1.1);
+  // 7. river beds (gorges where the ground is high above the bed)
+  if (!noRiver) { const q = riverNear(x, z); if (q) { const bank = q.R.w * .5; h = lerpN(q.bed, Math.max(h, q.bed), sstep(bank, bank + 6 + q.R.w, q.d)); } }
+  // 8. Silk Lake
+  const ld = Math.hypot(x - LAKE.x, z - LAKE.z);
+  if (ld < LAKE.r * 1.2) {
+    h -= 3.4 * (1 - sstep(LAKE.r * .45, LAKE.r * 1.05, ld));
+    if (ld < LAKE.r * .9) h = Math.min(h, -2.4 * (1 - sstep(LAKE.r * .5, LAKE.r * .9, ld)) - 1.2 * sstep(LAKE.r * .5, LAKE.r * .9, ld));
+    h = Math.max(h, -2.6);
+  }
+  return lerpN(SEA_FLOOR, h, land);
+}
+// each river's bed: the design's linear profile, but always 1.6 m under the ground it runs through and never rising
+for (const R of RIVERS) {
+  let prev = 1e9; R.bed = R.pl.map(([x, z], k) => { prev = Math.min(prev, lerpN(R.src, R.end, R.cum[k] / R.len) - 1.2, gyRaw(x, z, true) - 1.6); return prev; });
+}
+// the bake: 2 m heightfield over the island and its islands, plus each cell's river surface (NaN where there is none)
+const BAKE = (() => {
+  const t0 = performance.now(), X0 = -680, Z0 = -640, C = 2, NX = 740, NZ = 660, H = new Float32Array(NX * NZ), RY = new Float32Array(NX * NZ).fill(NaN), RD = new Float32Array(NX * NZ);
+  for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
+    const x = X0 + i * C, z = Z0 + j * C, k = j * NX + i;
+    H[k] = gyRaw(x, z); RD[k] = roadDistRaw(x, z);
+    const q = riverNear(x, z); if (q && q.d < q.R.w * .5 + 3) RY[k] = Math.max(q.bed + 1, SEA_Y - .05);
+  }
+  return { X0, Z0, C, NX, NZ, H, RY, RD, ms: performance.now() - t0 };
+})();
+console.log('terrain bake ' + BAKE.ms.toFixed(0) + ' ms');
+// river water surface under a point, or NaN
+function riverY(x, z) {
+  const i = Math.round((x - BAKE.X0) / 2), j = Math.round((z - BAKE.Z0) / 2);
+  return i < 0 || j < 0 || i >= BAKE.NX || j >= BAKE.NZ ? NaN : BAKE.RY[j * BAKE.NX + i];
+}
+// 0 on land, 1 where the open sea is (used by the ocean mask, spawns, swimming and boats)
+function seaAt(x, z) { return gyBase(x, z) < SEA_Y + .3 && coastDw(x, z) > -28 ? 1 : 0; }
+const dryLand = (x, z, m = .7) => gy(x, z) > SEA_Y + m && !(riverY(x, z) > gy(x, z) - .3);
 // home plot: the ground under the player's land is levelled (no slope poking through floors) and builder hills rise out of it
 let HOMEFLAT, HILLS = [], GROUND_MAT = null;
 function homeFlat() {
@@ -5608,28 +5788,10 @@ function gy(x, z) {
 }
 function gyNoHills(x, z) { const H0 = HILLS; HILLS = []; const h = gy(x, z); HILLS = H0; return h; }
 function gyBase(x, z) {
-  const d = Math.hypot(x, z);
-  let h = (fbm2(x * .011 + 3.1, z * .011 - 7.3) - .42) * 34 + (fbm2(x * .05, z * .05) - .5) * 2.4;
-  h *= sstep(38, 105, d);
-  for (const k in REGIONS) {
-    const R = REGIONS[k], w = 1 - sstep(R.r * .7, R.r * 1.5, Math.hypot(x - R.x, z - R.z));
-    h += (R.h - h) * w;
-  }
-  const ld = Math.hypot(x - LAKE.x, z - LAKE.z);
-  h = Math.min(h, h - 3.4 * (1 - sstep(LAKE.r * .45, LAKE.r * 1.05, ld)));
-  if (ld < LAKE.r * .9) h = Math.min(h, -2.4 * (1 - sstep(LAKE.r * .5, LAKE.r * .9, ld)) - 1.2 * sstep(LAKE.r * .5, LAKE.r * .9, ld));
-  // east coast: the meadow runs down to a sand beach and the sea floor beyond
-  const arc = coastArc(x, z);
-  let floor = ld < LAKE.r * 1.1 ? -2.6 : -1.1;
-  if (arc > 0) {
-    const br = beachR(x, z), w = arc * sstep(br - 45, br - 15, d), shore = SEA_Y + clamp((br - d) * .085, -11, 3.2);
-    h += (shore - h) * w; if (w > .05) floor = -12;
-  }
-  // the mountain ring, falling away outside into sea cliffs
-  h += Math.pow(sstep(195, 255, d), 2) * 70 * (1 - arc) * (1 - sstep(244, 256, d));
-  if (d > 246) { h += (SEA_Y - 12 - h) * sstep(246, 258, d); floor = -12; }
-  if (d > 200) h = Math.max(h, isleH(x, z));
-  return Math.max(h, floor);
+  const B = BAKE, fx = (x - B.X0) * .5, fz = (z - B.Z0) * .5, i = Math.floor(fx), j = Math.floor(fz);
+  if (i < 0 || j < 0 || i >= B.NX - 1 || j >= B.NZ - 1) return SEA_FLOOR;
+  const u = fx - i, v = fz - j, k = j * B.NX + i, H = B.H;
+  return (H[k] * (1 - u) + H[k + 1] * u) * (1 - v) + (H[k + B.NX] * (1 - u) + H[k + B.NX + 1] * u) * v;
 }
 const groundAt = p => gy(p.x, p.z);
 const hag = c => c.pos.y - gy(c.pos.x, c.pos.z);   // height above the ground
@@ -5720,8 +5882,8 @@ function spawnFlora(root) {
   });
   const S = {}; const add = (id, x, z, s = 1, y) => { if (!FLORA[id]) return; FLORA[id].list.push([x, y === undefined ? gy(x, z) - .02 : y, z, rand(0, TAU), s * rand(.82, 1.2)]); };
   const ld = (x, z) => Math.hypot(x - LAKE.x, z - LAKE.z), wet = (x, z) => ld(x, z) < LAKE.r * 1.12;
-  const sandy = (x, z) => coastArc(x, z) > .3 && Math.hypot(x, z) > beachR(x, z) - 30;
-  const okLand = (x, z, r = .3) => !wet(x, z) && isClear(x, z, r) && (Math.hypot(x, z) < 200 ? !sandy(x, z) : gy(x, z) > SEA_Y + 1.7);
+  const sandy = (x, z) => coastDw(x, z) > -40;
+  const okLand = (x, z, r = .3) => !wet(x, z) && isClear(x, z, r) && !sandy(x, z) && gy(x, z) > SEA_Y + 1.7;
   const drift = (ids, cx, cz, n, rad, s = 1) => { const id = Array.isArray(ids) ? ids[Math.abs(fbm2(cx * .02 + 4, cz * .02 - 2) * 997 | 0) % ids.length] : ids;
     for (let i = 0; i < n; i++) { const a = rand(0, TAU), r = Math.sqrt(Math.random()) * rad, x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r; if (okLand(x, z) && pathDist(x, z) > 2.2) add(id, x, z, s); } };
   const MEADOW = ['flower_platycodon', 'flower_dianthus', 'flower_patrinia', 'flower_lespedeza', 'flower_hemerocallis', 'flower_gentiana', 'flower_primula', 'flower_taraxacum', 'flower_lily'];
@@ -5942,6 +6104,7 @@ function cellCull() {
   // cells lying wholly past the fog's end would be drawn in solid fog colour: skip them (no visible change)
   const fe = scene.fog ? scene.fog.far : 1e9, cp = camera.position;
   for (const c of CELLS) { const S = c.userData.sph; c.visible = S.center.distanceTo(cp) - S.radius < fe && _cellFr.intersectsSphere(S); }
+  for (const g of GROUND_CH) { const S = g.geometry.boundingSphere; g.visible = Math.hypot(S.center.x - cp.x, S.center.z - cp.z) - S.radius < fe + 40 && _cellFr.intersectsSphere(S); }
 }
 function charUncull() { for (const g of _cullHid) g.visible = true; _cullHid.length = 0; }
 const GRASS_CH = [];
@@ -6145,36 +6308,13 @@ function placeInstanced(geo, mat, list, ink = INK.prop, shadow = true, cull = fa
   return first;
 }
 
-/* ---- terrain ---- */
+/* ---- terrain: 192 m chunks over the whole island, built from the baked heightfield. Chunks lying wholly under the
+   sea are skipped (the ocean shader draws the sea floor); chunks past the fog are hidden in cellCull. Normals come
+   from the height function itself, so lighting has no seams between chunks. ---- */
+const GROUND_CH = [];
 {
-  const TS = 520, TN = 210, tg = new THREE.PlaneGeometry(TS, TS, TN, TN); tg.rotateX(-PI / 2);
-  const p = tg.attributes.position, col = new Float32Array(p.count * 3), C = new THREE.Color(), T = new THREE.Color();
-  for (let i = 0; i < p.count; i++) p.setY(i, gy(p.getX(i), p.getZ(i)));
-  tg.computeVertexNormals();
-  const n = tg.attributes.normal;
+  const CS = 192, CN = 76, X0 = -680, Z0 = -640, NCX = 8, NCZ = 7;
   const GRASS = [new THREE.Color(0x8fd16a), new THREE.Color(0x6fb85a), new THREE.Color(0xb9cf72)];
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), z = p.getZ(i), y = p.getY(i), f = fbm2(x * .03, z * .03);
-    C.copy(GRASS[0]).lerp(GRASS[1], sstep(.35, .65, f)).lerp(GRASS[2], sstep(.62, .8, fbm2(x * .013 + 9, z * .013)) * .7);
-    const rb = Math.hypot(x - REGIONS.bamboo.x, z - REGIONS.bamboo.z), rr = Math.hypot(x - REGIONS.ruins.x, z - REGIONS.ruins.z);
-    C.lerp(T.set(0x5c9a48), (1 - sstep(30, 55, rb)) * .8);
-    C.lerp(T.set(0x6e5a4c), (1 - sstep(22, 46, rr)) * .85);
-    C.lerp(T.set(0xa79fb6), sstep(.82, .7, n.getY(i)));                       // bare rock on steep slopes
-    C.lerp(T.set(0xf4f7ff), sstep(34, 44, y));                                 // snow on the peaks
-    C.lerp(T.set(0xe3c995), 1 - sstep(2.2, 4.2, pathDist(x, z)));              // dirt roads
-    C.lerp(T.set(0xedd5a5), 1 - sstep(11, 14, Math.hypot(x, z)));             // village square
-    C.lerp(T.set(0xd9c79a), 1 - sstep(LAKE.r * .95, LAKE.r * 1.2, Math.hypot(x - LAKE.x, z - LAKE.z)));
-    const dd = Math.hypot(x, z), cz = Math.max(coastArc(x, z) * sstep(beachR(x, z) - 40, beachR(x, z) - 28, dd), sstep(238, 250, dd));   // only by the sea
-    C.lerp(T.set(0xeedcaa), cz * (1 - sstep(SEA_Y + 2.2, SEA_Y + 3, y)));   // sand above the tide line
-    C.lerp(T.set(0xc7b386), cz * (1 - sstep(SEA_Y - .2, SEA_Y + .35, y)));  // wet sand under it
-    col[i * 3] = C.r; col[i * 3 + 1] = C.g; col[i * 3 + 2] = C.b;
-  }
-  tg.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  // cel dirt: a per-vertex "how much road" mask, drawn in the shader with a crisp inked edge, banded packed earth,
-  // wheel ruts along the road and scattered pebbles, so roads read as hand-painted ground instead of a beige blur
-  const dirt = new Float32Array(p.count);
-  for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); dirt[i] = Math.max(1 - sstep(1.6, 4.6, pathDist(x, z)), 1 - sstep(10, 15, Math.hypot(x, z))); }
-  tg.setAttribute('aDirt', new THREE.BufferAttribute(dirt, 1));
   const gmat = toon(0xffffff, { vertexColors: true, flatShading: false, texS: .5, texA: .2 }); GROUND_MAT = gmat;
   { const ob = gmat.onBeforeCompile, key = gmat.customProgramCacheKey;
     gmat.customProgramCacheKey = () => key() + 'dirt';
@@ -6203,28 +6343,59 @@ float dF(vec2 p){ return dN(p) * .5 + dN(p * 2.3) * .3 + dN(p * 5.1) * .2; }
   }`);
     };
   }
-  const ground = new THREE.Mesh(tg, gmat);
-  ground.receiveShadow = true; scene.add(ground);
+  const C = new THREE.Color(), T = new THREE.Color();
+  for (let cz = 0; cz < NCZ; cz++) for (let cx = 0; cx < NCX; cx++) {
+    const x0 = X0 + cx * CS, z0 = Z0 + cz * CS;
+    let hi = -99; for (let a = 0; a <= CS; a += 8) for (let b = 0; b <= CS; b += 8) hi = Math.max(hi, gyBase(x0 + a, z0 + b));
+    if (hi < SEA_Y - 3.5) continue;
+    const tg = new THREE.PlaneGeometry(CS, CS, CN, CN); tg.rotateX(-PI / 2); tg.translate(x0 + CS / 2, 0, z0 + CS / 2);
+    const p = tg.attributes.position, n = tg.attributes.normal, col = new Float32Array(p.count * 3), dirt = new Float32Array(p.count);
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), z = p.getZ(i), y = gy(x, z); p.setY(i, y);
+      const hx = gy(x + 1.25, z) - gy(x - 1.25, z), hz = gy(x, z + 1.25) - gy(x, z - 1.25), nl = Math.hypot(hx, 2.5, hz), ny = 2.5 / nl;
+      n.setXYZ(i, -hx / nl, ny, -hz / nl);
+      const f = fbm2(x * .03, z * .03);
+      C.copy(GRASS[0]).lerp(GRASS[1], sstep(.35, .65, f)).lerp(GRASS[2], sstep(.62, .8, fbm2(x * .013 + 9, z * .013)) * .7);
+      const rd = k => Math.hypot(x - REGIONS[k].x, z - REGIONS[k].z);
+      C.lerp(T.set(0x5c9a48), (1 - sstep(30, 55, rd('bamboo'))) * .8);
+      C.lerp(T.set(0x6e5a4c), (1 - sstep(22, 46, rd('ruins'))) * .85);
+      C.lerp(T.set(0x9fd35a), (1 - sstep(55, 85, rd('terraces'))) * .6);                // young rice green on the terraces
+      C.lerp(T.set(0x7c9f62), (1 - sstep(45, 80, rd('reedmere'))) * .7);                 // marsh grass
+      C.lerp(T.set(0xc9c27a), (1 - sstep(48, 60, rd('kite'))) * sstep(36, 40, y) * .7);  // wind-dried grass on the plateau
+      C.lerp(T.set(0x8a8079), (1 - sstep(60, 100, rd('caldera'))) * .75);                // ash around the caldera
+      C.lerp(T.set(0x8f8a7e), (1 - sstep(70, 130, Math.hypot(x + 270, z + 130))) * .35);  // the ash flats toward the ruins
+      C.lerp(T.set(0xa79fb6), sstep(.82, .7, ny));                                        // bare rock on steep slopes
+      C.lerp(T.set(0xf4f7ff), sstep(60, 72, y + (fbm2(x * .04, z * .04) - .5) * 8));      // snow on the high peaks
+      const pd = pathDist(x, z);
+      C.lerp(T.set(0xe3c995), 1 - sstep(2.2, 4.2, pd));                                  // dirt roads
+      C.lerp(T.set(0xedd5a5), 1 - sstep(11, 14, Math.hypot(x, z)));                       // village square
+      C.lerp(T.set(0xd9c79a), 1 - sstep(LAKE.r * .95, LAKE.r * 1.2, Math.hypot(x - LAKE.x, z - LAKE.z)));
+      const q = riverNear(x, z); if (q) C.lerp(T.set(0xb9ae92), (1 - sstep(q.R.w * .5 + 1, q.R.w * .5 + 4, q.d)) * .85);   // pebble banks
+      const cz2 = sstep(-46, -28, coastDw(x, z)) * sstep(.8, .92, ny);                     // only by the sea, only where it is flat
+      C.lerp(T.set(0xeedcaa), cz2 * (1 - sstep(SEA_Y + 2.2, SEA_Y + 3, y)));             // sand above the tide line
+      C.lerp(T.set(0xc7b386), cz2 * (1 - sstep(SEA_Y - .2, SEA_Y + .35, y)));            // wet sand under it
+      col[i * 3] = C.r; col[i * 3 + 1] = C.g; col[i * 3 + 2] = C.b;
+      dirt[i] = Math.max(1 - sstep(1.6, 4.6, pd), 1 - sstep(10, 15, Math.hypot(x, z)));
+    }
+    tg.setAttribute('color', new THREE.BufferAttribute(col, 3)); tg.setAttribute('aDirt', new THREE.BufferAttribute(dirt, 1));
+    tg.computeBoundingSphere();
+    const ground = new THREE.Mesh(tg, gmat); ground.receiveShadow = true; ground.matrixAutoUpdate = false; scene.add(ground); GROUND_CH.push(ground);
+  }
   const water = new THREE.Mesh(new THREE.CircleGeometry(LAKE.r * 1.12, 48), toon(0x6fb7e0, { flatShading: false, transparent: true, opacity: .86, texS: .2, texA: .1 }));
   water.rotation.x = -PI / 2; water.position.set(LAKE.x, -.35, LAKE.z); scene.add(water);
-}
-/* ---- islands: their own ground patches (the valley terrain mesh stops at 260 m) ---- */
-for (const k in ISLES) {
-  const I = ISLES[k], S = I.r * 3.3, N = Math.ceil(S / 2.4), g = new THREE.PlaneGeometry(S, S, N, N); g.rotateX(-PI / 2); g.translate(I.x, 0, I.z);
-  const p = g.attributes.position, col = new Float32Array(p.count * 3), C = new THREE.Color(), T = new THREE.Color();
-  for (let i = 0; i < p.count; i++) p.setY(i, gyBase(p.getX(i), p.getZ(i)));
-  g.computeVertexNormals();
-  const n = g.attributes.normal;
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), z = p.getZ(i), y = p.getY(i), f = fbm2(x * .03, z * .03);
-    C.set(0x8fd16a).lerp(T.set(0x6fb85a), sstep(.35, .65, f));
-    C.lerp(T.set(0xa79fb6), sstep(.82, .7, n.getY(i)));
-    C.lerp(T.set(0xeedcaa), 1 - sstep(SEA_Y + 1.3, SEA_Y + 2.1, y));
-    C.lerp(T.set(0xc7b386), 1 - sstep(SEA_Y - .2, SEA_Y + .35, y));
-    col[i * 3] = C.r; col[i * 3 + 1] = C.g; col[i * 3 + 2] = C.b;
+  // rivers: a water ribbon along each spline at the surface height, wide enough to tuck under both banks
+  const rmat = toon(0x6fb7e0, { flatShading: false, transparent: true, opacity: .86, texS: .2, texA: .1, side: THREE.DoubleSide });
+  for (const R of RIVERS) {
+    const pos = [], idx = [], hw = R.w * .5 + 2.5;
+    for (let k = 0; k < R.pl.length; k++) {
+      const a = R.pl[Math.max(0, k - 1)], b = R.pl[Math.min(R.pl.length - 1, k + 1)], tx = b[0] - a[0], tz = b[1] - a[1], tl = Math.hypot(tx, tz) || 1;
+      const y = Math.max(R.bed[k] + 1, SEA_Y - .05), [x, z] = R.pl[k];
+      pos.push(x - tz / tl * hw, y, z + tx / tl * hw, x + tz / tl * hw, y, z - tx / tl * hw);
+      if (k) { const i = k * 2; idx.push(i - 2, i - 1, i, i - 1, i + 1, i); }
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+    const m = new THREE.Mesh(g, rmat); m.renderOrder = 1; scene.add(m);
   }
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setAttribute('aDirt', new THREE.BufferAttribute(new Float32Array(p.count), 1));
-  const m = new THREE.Mesh(g, GROUND_MAT); m.receiveShadow = true; scene.add(m);
 }
 
 /* ---- the ocean: one camera-centred ring grid, waves in world space, flat cel colour bands by depth, crest and
@@ -6232,10 +6403,10 @@ for (const k in ISLES) {
    inland vertices are sunk below the ground instead of discarded (keeps early depth rejection on mobile GPUs). */
 const WAVES = [[1, .35, .16, .30, 1.05], [-.4, 1, .23, .18, 1.4], [.8, -.7, .41, .08, 2.1], [.2, .9, .07, .22, .55]].map(([dx, dz, k, a, w]) => { const l = Math.hypot(dx, dz); return [dx / l, dz / l, k, a, w]; });
 const OCEAN = (() => {
-  const X0 = -280, Z0 = -280, SZ = 740, N = 200, data = new Uint8Array(N * N * 4);
+  const X0 = -720, Z0 = -680, SZ = 1560, N = 390, data = new Uint8Array(N * N * 4);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const x = X0 + (i + .5) / N * SZ, z = Z0 + (j + .5) / N * SZ, k = (j * N + i) * 4, d = Math.hypot(x, z);
-    const inland = d < 250 && (coastArc(x, z) < .5 || d < beachR(x, z) - 14);
+    const inland = coastDw(x, z) < -30;
     data[k] = clamp((SEA_Y - (inland ? 0 : gyBase(x, z)) + 2) / 18, 0, 1) * 255; data[k + 1] = inland ? 255 : 0; data[k + 3] = 255;
   }
   const tex = new THREE.DataTexture(data, N, N, THREE.RGBAFormat); tex.magFilter = tex.minFilter = THREE.LinearFilter; tex.needsUpdate = true;
@@ -6309,6 +6480,7 @@ function waveH(x, z, dep) {
 // water surface under a point, or -Infinity on dry land (the lake or the sea)
 function waterY(x, z) {
   if (Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r * 1.12) return -.35;
+  const ry = riverY(x, z); if (ry === ry) return ry;
   if (!seaAt(x, z)) return -Infinity;
   return waveH(x, z);
 }
@@ -6479,11 +6651,13 @@ function updateBoats(dt) {
     if (camera.position.distanceToSquared(B.pos) < 250 * 250) boatPose(B, dt);
   }
 }
-/* the Gale Cove jetty: planks on posts from the dry sand out into water deep enough for the boat */
+/* the Gullwake Harbor jetty: planks on posts from the dry sand out into water deep enough for the boat */
 const DOCKS = [];
 {
-  const a = COAST_A, ux = Math.cos(a), uz = Math.sin(a);
-  const br = beachR(ux * 180, uz * 180), r0 = br - 8, r1 = br + 15, top = SEA_Y + 1.05, len = r1 - r0, cx = ux * (r0 + r1) / 2, cz = uz * (r0 + r1) / 2;
+  const ox = REGIONS.harbor.x, oz = REGIONS.harbor.z, ul = Math.hypot(.17, 1), ux = .17 / ul, uz = 1 / ul, a = Math.atan2(uz, ux);
+  let t0 = 0; while (t0 < 220 && gy(ox + ux * t0, oz + uz * t0) > SEA_Y + .9) t0 += .5;
+  let t1 = t0 + 6; while (t1 < t0 + 45 && gy(ox + ux * t1, oz + uz * t1) > SEA_Y - 1.7) t1 += .5;
+  const r0 = t0 - 7, r1 = t1 + 3, top = SEA_Y + 1.05, len = r1 - r0, cx = ox + ux * (r0 + r1) / 2, cz = oz + uz * (r0 + r1) / 2;
   const ry = PI / 2 - a, g = new THREE.Group(); g.position.set(cx, 0, cz); g.rotation.y = ry;
   const wood = toon(0xa9744a, { texS: 3, texA: .22 }), dark = toon(0x6f4a33);
   const planks = new THREE.Mesh(new THREE.BoxGeometry(2.2, .14, len), wood); planks.position.y = top - .07; planks.castShadow = planks.receiveShadow = true; g.add(planks); addInk(planks, INK.prop);
@@ -6499,9 +6673,32 @@ const DOCKS = [];
   scene.add(g);
   const D = { x: cx, z: cz, r: len / 2 + 1.2, h: top + 20, y: top - 1.1 - 20 + 20, box: { ry, hw: 1.1, hd: len / 2, rl: 1.1, rd: len / 2, eave: 1.1, rise: 0 } };
   D.y = top - 1.1; D.h = 1.1; colliders.push(D); DOCKS.push(D);
-  mkBoat(ux * (r1 - 3) - uz * 2.6, uz * (r1 - 3) + ux * 2.6, Math.atan2(ux, uz));
+  mkBoat(ox + ux * (r1 - 3) - uz * 2.6, oz + uz * (r1 - 3) + ux * 2.6, Math.atan2(ux, uz));
 }
 
+/* ---- bridges where the roads cross the rivers (world.json BRIDGES): a stone or log deck level with the higher
+   bank, parapets, piers into the stream; the deck is a standable box collider like the jetty ---- */
+{
+  const BR = [['H2e', 181, 30, 16, 'stone'], ['H2w', -304, 72, 12, 'stone'], ['P1', -368, 184, 8, 'log']];
+  const stone = toon(0xb9b2c2, { texS: 2, texA: .25 }), wood = toon(0xa9744a, { texS: 3, texA: .22 }), dark = toon(0x6f4a33);
+  for (const [rid, bx, bz, span, kind] of BR) {
+    const R = ROADS.find(r => r.id === rid); let best = 1e9, k0 = 0;
+    R.pl.forEach(([x, z], k) => { const d = Math.hypot(x - bx, z - bz); if (d < best) { best = d; k0 = k; } });
+    const a = R.pl[Math.max(0, k0 - 1)], b = R.pl[Math.min(R.pl.length - 1, k0 + 1)], ux = (b[0] - a[0]) / Math.hypot(b[0] - a[0], b[1] - a[1]), uz = (b[1] - a[1]) / Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const len = span + 8, cx = R.pl[k0][0], cz = R.pl[k0][1], hw = kind === 'log' ? 1.1 : 2.1;
+    const top = Math.max(gy(cx - ux * len / 2, cz - uz * len / 2), gy(cx + ux * len / 2, cz + uz * len / 2), (riverY(cx, cz) === riverY(cx, cz) ? riverY(cx, cz) : gy(cx, cz)) + 1.6) + .3;
+    const ry = Math.atan2(ux, uz), g = new THREE.Group(); g.position.set(cx, 0, cz); g.rotation.y = ry; scene.add(g);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(hw * 2, .35, len, 2, 1, 6), kind === 'log' ? wood : stone); deck.position.y = top - .17; deck.castShadow = deck.receiveShadow = true; g.add(deck); addInk(deck, INK.prop);
+    for (const sx of [-1, 1]) {
+      const rail = new THREE.Mesh(kind === 'log' ? new THREE.CylinderGeometry(.07, .07, len, 6).rotateX(PI / 2) : new THREE.BoxGeometry(.32, .55, len), kind === 'log' ? dark : stone);
+      rail.position.set(sx * (hw - .16), top + (kind === 'log' ? .9 : .27), 0); rail.castShadow = true; g.add(rail); addInk(rail, INK.prop);
+      for (const t of [-.5, -.17, .17, .5]) { const lz = t * (len - 3), px = cx + ux * lz, pz = cz + uz * lz, fl = Math.min(gy(px, pz), top - .5), h = top - fl + .4;
+        const pier = new THREE.Mesh(kind === 'log' ? new THREE.CylinderGeometry(.12, .14, h, 6) : new THREE.BoxGeometry(.7, h, .9), kind === 'log' ? dark : stone);
+        pier.position.set(sx * (hw - .3), fl + h / 2 - .4, lz); pier.castShadow = true; g.add(pier); }
+    }
+    const D = { x: cx, z: cz, r: len / 2 + 1.2, y: top - 1.1, h: 1.1, box: { ry, hw, hd: len / 2, rl: hw, rd: len / 2, eave: hw, rise: 0 } }; colliders.push(D); DOCKS.push(D);
+  }
+}
 /* ---- trees and bushes: Blender-modelled species (design/trees/trees.glb), Poisson-placed by biome ----
    Placement runs synchronously while the world is built (colliders and perches must exist before props, bushes and
    flora are placed); the meshes arrive later from trees.glb and are instanced per species/variant per 48 m chunk. */
@@ -6651,6 +6848,12 @@ function fence(x0, z0, x1, z1) {
   // Windblade Village: houses ringed round the training square, fenced lanes, cherry trees
   const HS = [[-19, -15, 0x4a5568], [20, -13, 0xa8553a], [-17, 21, 0xa8553a], [19, 20, 0x4a5568], [-32, 3, 0x6b5a4a], [32, 5, 0x4a5568], [-4, -33, 0xa8553a], [6, 34, 0x4a5568]];
   HS.forEach(([x, z, roof], i) => house(x, z, Math.atan2(-x, -z), { roof, w: i % 3 === 0 ? 8 : 7, noren: [0x2b3a55, 0x8e2420, 0x2f6a50][i % 3], roofH: 2.1 + (i % 2) * .4 }));
+  /* ---- Gullwake Harbor: fishermen's houses along the shore road, a net shed and the salt store ---- */
+  {
+    const H = REGIONS.harbor, spots = [[-128, 392, .3], [-112, 372, .2], [-58, 382, -.4], [-44, 404, -.6], [-120, 418, .6], [-66, 424, -.9], [-140, 410, .9]];
+    const pal = [{ roof: 0x35506e, noren: 0x2c6d8f }, { roof: 0x4a3a2f, noren: 0xd9743a }, { roof: 0x2f5a52, noren: 0xece3cf }, { roof: 0x5a3b3b, noren: 0x3a5f8f }];
+    spots.forEach(([x, z, ry], i) => { if (pathDist(x, z) < 4 || gy(x, z) < SEA_Y + 1.2) return; house(x, z, Math.atan2(H.x - x, H.z + 60 - z) + PI, Object.assign({ w: 6.4, d: 5, lantern: 0xffd98a, roofH: 2 }, pal[i % pal.length])); });
+  }
   house(0, -46, 0, { w: 10, d: 7, wall: 3.6, roof: 0x2e3440, post: 0x7a2a22, noren: 0xc8402e, roofH: 3.2, lantern: 0xff6b5b });   // the Gale dojo
   for (let i = 0; i < 6; i++) { const a = i / 6 * TAU + .3; stoneLantern(Math.cos(a) * 12.5, Math.sin(a) * 12.5); }
   fence(-4, 13, -4, 28); fence(4, 13, 4, 28); fence(13, -4, 30, -4); fence(-13, 4, -30, 4);
@@ -6727,6 +6930,39 @@ function fence(x0, z0, x1, z1) {
     const a = rand(0, TAU), f = rand(1.15, 1.55), x = LAKE.x + Math.cos(a) * LAKE.r * f, z = LAKE.z + Math.sin(a) * LAKE.r * f;
     if (pathDist(x, z) < 4) continue;
     if (addTreeV(i % 3 === 2 ? 'pine' : 'willow', i % 3 === 2 ? 'ancient' : 'mature', x, z)) i++;
+  }
+  // the wider island (world.json biomes): forests, pine belts under the peaks, bamboo in the gorge, the ash flats'
+  // dead trees, the plum orchard; then lone trees and small groves over the open country
+  { const BI = [['forest', -335, 195, 115, 95, -20, 260], ['forest', -470, -40, 70, 120, 0, 280], ['forest', 470, 170, 70, 120, 10, 280], ['forest', 60, -230, 140, 50, -5, 300],
+      ['pine', -300, -380, 170, 50, 5, 330], ['pine', 300, -380, 160, 50, -10, 330], ['bamboo', 200, -180, 30, 60, 20, 70], ['ash', -270, -130, 120, 80, -30, 650], ['orchard', -60, 120, 40, 28, 0, 110]];
+    const KB = { forest: [['oak', ['mature', 'ancient'], 3], ['cedar', ['mature', 'ancient'], 3], ['maple', ['mature', 'autumn'], 2], ['zelkova', ['mature', 'ancient'], 1], ['ginkgo', ['mature'], .3]],
+      pine: [['pine', ['mature', 'ancient'], 4], ['cedar', ['mature', 'ancient'], 1.5]], bamboo: [['bamboo', ['small', 'large'], 4], ['maple', ['mature'], .4]],
+      ash: [['char', ['snag', 'dead', 'stump'], 3], ['pine', ['mature'], .6]], orchard: [['cherry', ['sapling', 'mature', 'ancient'], 3]] };
+    const okT = (x, z) => { const h = gy(x, z); return h > SEA_Y + 1.6 && h < 66 && pathDist(x, z) > 6 && coastDw(x, z) < -34 && !(riverY(x, z) === riverY(x, z))
+      && !Object.values(REGIONS).some(R => Math.hypot(x - R.x, z - R.z) < R.r * .9) && Math.hypot(x - 345, z + 270) > 70 && Math.hypot(x + 380, z + 260) > 75; };
+    for (const [kind, cx, cz, rx, rz, rot, per] of BI) {
+      const r = rot * PI / 180, c = Math.cos(r), s = Math.sin(r), want = Math.round(PI * rx * rz / per);
+      for (let i = 0, t = 0; i < want && t < want * 12; t++) {
+        const a = rand(0, TAU), q = Math.sqrt(Math.random()), lx = Math.cos(a) * q * rx, lz = Math.sin(a) * q * rz, x = cx + lx * c - lz * s, z = cz + lx * s + lz * c;
+        if (Math.random() > 1 - sstep(.72, 1, q) * .9 || (kind !== 'orchard' && Math.hypot(x, z) < 232) || !okT(x, z)) continue;
+        const [sp, vs] = standPick(KB[kind], x, z);
+        if (addTreeV(sp, pickVariant('tree', sp, vs, x, z, TREES), x, z)) i++;
+      }
+    }
+    for (let i = 0, t = 0; i < 320 && t < 9000; t++) {
+      const x = rand(-600, 600), z = rand(-560, 520);
+      if (Math.hypot(x, z) < 232 || fbm2(x * .018 + 11, z * .018 - 3) < .52 || !okT(x, z)) continue;
+      const [sp, vs] = standPick(treeBiome(x, z), x, z);
+      if (addTreeV(sp, pickVariant('tree', sp, vs, x, z, TREES), x, z)) i++;
+    }
+    // boulders at the foot of the mountains, the plateau and on the open hills
+    const rg = [0, 1, 2].map(i => blob(1, 3, .3, 1.3, i * 4.7 + 2, .7)), rl = [[], [], []];
+    for (let i = 0, t = 0; i < 260 && t < 6000; t++) {
+      const x = rand(-600, 600), z = rand(-560, 520), h = gy(x, z);
+      if (Math.hypot(x, z) < 232 || h < SEA_Y + 1 || pathDist(x, z) < 4 || !isClear(x, z, 2.5) || (h < 20 && Math.random() < .6)) continue;
+      const sc = rand(.8, 3.4); rl[i % 3].push(M4(x, h + sc * .1, z, 0, rand(0, TAU), 0, sc, sc * rand(.7, 1.1), sc * rand(.8, 1.2))); colliders.push({ x, z, r: sc * .9, h: sc * 1.2, y: h }); i++;
+    }
+    rl.forEach((l, i) => placeInstanced(rg[i], wmat(0xb3aec4), l));
   }
   // the islands: wind-bent pines on Gull Rock, cherry and maple round the tide shrine, oaks on the atoll
   { const KIT = { gull: [['pine', ['mature', 'ancient'], 3]], lantern: [['cherry', ['mature', 'ancient'], 2], ['maple', ['mature', 'autumn'], 2], ['cedar', ['mature'], 1]], turtle: [['oak', ['sapling', 'mature'], 2], ['zelkova', ['mature'], 1]] };
@@ -8275,9 +8511,9 @@ function bushGroup(x, z, cover = false) {
     const a = rand(0, TAU), r = rand(8, 46), x = Math.cos(a) * r, z = Math.sin(a) * r;
     if (pathDist(x, z) > 2.2 && propAt(kind, x, z)) i++;
   }
-  for (const [a, b] of PATHS) {
-    const A = REGIONS[a], B = REGIONS[b];
-    for (const t of [.18, .55]) { const x = A.x + (B.x - A.x) * t + 3, z = A.z + (B.z - A.z) * t + 3; propAt('sign', x, z, Math.atan2(B.x - A.x, B.z - A.z)); }
+  for (const R of ROADS) if (R.type === 'highway' || R.type === 'track') for (const e of [0, 1]) {   // signposts at each end of the main roads
+    const P0 = e ? R.pts[R.pts.length - 1] : R.pts[0], P1 = e ? R.pts[R.pts.length - 2] : R.pts[1], dx = P1[0] - P0[0], dz = P1[1] - P0[1], l = Math.hypot(dx, dz) || 1;
+    propAt('sign', P0[0] + dx / l * 6 + dz / l * 3.4, P0[1] + dz / l * 6 - dx / l * 3.4, Math.atan2(dx, dz));
   }
   // farm patch of hay between the village and the shrine
   for (let i = 0; i < 9; i++) propAt('hay', 18 + rand(-8, 8), 62 + rand(-8, 8));
@@ -8364,14 +8600,13 @@ function collide(pos, r, hit) {
       if (hit && !(hit.c && hit.c.box)) { hit.c = c; hit.nx = dx / d; hit.nz = dz / d; hit.top = standable(c) ? cy + c.h : 1e9; }
     }
   }
-  const d = Math.hypot(pos.x, pos.z);
+  // the open sea: past ~280 m from the coast a current pushes swimmers and boats back toward the island
   if (pos === P.pos) {
-    // out through the cove (coastArc) or anywhere past the sea cliffs; the cliff ring itself is a wall
-    if (d > ARENA && d < 262 && coastArc(pos.x, pos.z) < .5) { const t = (d < 249 ? ARENA : 262) / d; pos.x *= t; pos.z *= t; }
-    else if (d > SEA_MAX) { pos.x *= SEA_MAX / d; pos.z *= SEA_MAX / d; }
-  } else if (d > 160) {
-    const lim = coastArc(pos.x, pos.z) > .3 ? Math.min(ARENA, beachR(pos.x, pos.z) - 3) : ARENA;
-    if (d > lim) { pos.x *= lim / d; pos.z *= lim / d; }
+    const cw = coastD(pos.x, pos.z);
+    if (cw > 280) { const dx = pos.x - 20, dz = pos.z, r = Math.hypot(dx, dz) || 1, k = Math.min(cw - 280, 1.5); pos.x -= dx / r * k; pos.z -= dz / r * k; }
+  } else {   // everyone else stays on land
+    const d = Math.hypot(pos.x, pos.z);
+    if (d > 150 && gy(pos.x, pos.z) < SEA_Y - .4 && seaAt(pos.x, pos.z)) { pos.x *= 1 - 1.2 / d; pos.z *= 1 - 1.2 / d; }
   }
   if (LAKE && hit !== PH && Math.hypot(pos.x - LAKE.x, pos.z - LAKE.z) < LAKE.r * .9) { const dx = pos.x - LAKE.x, dz = pos.z - LAKE.z, dd = Math.hypot(dx, dz) || 1; pos.x = LAKE.x + dx / dd * LAKE.r * .9; pos.z = LAKE.z + dz / dd * LAKE.r * .9; }
 }
@@ -10950,7 +11185,8 @@ const CHESTS = [];
 }
 /* ---- island landmarks ---- */
 const LIGHTHOUSE = (() => {
-  const I = ISLES.gull, x = I.x + 1, z = I.z - 2, y = gy(x, z) - .1, g = new THREE.Group(); g.position.set(x, y, z); scene.add(g);
+  let x = -162, z = 466; for (let k = 0; k < 120 && gy(x, z) < SEA_Y + 2.6; k++) { x += .55; z -= .5; }   // Gullwake Light: the first dry rock in from the point
+  const y = gy(x, z) - .1, g = new THREE.Group(); g.position.set(x, y, z); scene.add(g);
   const segs = [[0, 2.2, 1.7, 1.5, 0xf6f1e6], [2.2, 1.6, 1.5, 1.36, 0xc9473a], [3.8, 2.2, 1.36, 1.2, 0xf6f1e6], [6, 1.6, 1.2, 1.08, 0xc9473a], [7.6, 1.6, 1.08, 1, 0xf6f1e6]];
   for (const [y0, h, r0, r1, col] of segs) { const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, h, 14), wmat(col)); m.position.y = y0 + h / 2; m.castShadow = true; g.add(m); addInk(m, INK.prop); }
   const deck = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, .18, 14), wmat(0x3a3348)); deck.position.y = 9.3; g.add(deck); addInk(deck, INK.prop);
@@ -10970,7 +11206,7 @@ function lighthouseInteract() {
   return { label: 'Light the lighthouse', go: () => L.light() };
 }
 { // the tide shrine on Lantern Isle: a vermilion gate facing the cove and four stone lanterns
-  const I = ISLES.lantern, a = Math.atan2(160 - I.x, 77 - I.z), gx = I.x + Math.sin(a) * 9, gz = I.z + Math.cos(a) * 9, y = gy(gx, gz) - .05;
+  const I = ISLES.lantern, a = Math.atan2(-90 - I.x, 400 - I.z), gx = I.x + Math.sin(a) * 9, gz = I.z + Math.cos(a) * 9, y = gy(gx, gz) - .05;
   const g = new THREE.Group(); g.position.set(gx, y, gz); g.rotation.y = a; scene.add(g);
   const red = wmat(0xd8452f), ink = wmat(0x2a2030);
   for (const sx of [-1.9, 1.9]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(.2, .24, 4.4, 10), red); p.position.set(sx, 2.2, 0); p.castShadow = true; g.add(p); addInk(p, INK.prop); colliders.push({ x: gx + Math.cos(a) * sx, z: gz - Math.sin(a) * sx, r: .35, h: 4.4, y }); }
@@ -12535,18 +12771,19 @@ for (const b of document.querySelectorAll('#raceRes button')) b.onclick = () => 
   if (b.dataset.a === 'again') { startRace(); lockPointer(); } else showLobby();
 };
 /* ---- world map (M): a painted top-down chart of the valley, the cove and the islands, with you on it ---- */
-const WMAP = { X0: -280, Z0: -280, S: 760, img: null };
+const WMAP = { X0: -700, Z0: -660, S: 1500, img: null };
 function wmapPaint() {
-  const N = 380, cv = document.createElement('canvas'); cv.width = cv.height = N;
+  const N = 500, cv = document.createElement('canvas'); cv.width = cv.height = N;
   const c = cv.getContext('2d'), im = c.createImageData(N, N), d = im.data, C = new THREE.Color(), T = new THREE.Color();
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const x = WMAP.X0 + (i + .5) / N * WMAP.S, z = WMAP.Z0 + (j + .5) / N * WMAP.S, h = gyBase(x, z), k = (j * N + i) * 4;
     const lake = Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r * .95, sea = seaAt(x, z) && h < SEA_Y + .05;
     if (lake) C.set(0x5fb8e0);
     else if (sea) { const dep = SEA_Y - h; C.set(dep < 1.2 ? 0x7ad8d6 : dep < 3.5 ? 0x45aee0 : dep < 9 ? 0x2a83cc : 0x1d62a8); }
-    else if (h < SEA_Y + 2.6 && (Math.hypot(x, z) > 238 || coastArc(x, z) * sstep(beachR(x, z) - 40, beachR(x, z) - 28, Math.hypot(x, z)) > .5)) C.set(0xeedcaa);
-    else if (h > 34) C.set(0xf4f7ff);
-    else if (h > 16) C.set(0xa79fb6).lerp(T.set(0x8fb36a), clamp((22 - h) / 6, 0, 1));
+    else if (riverY(x, z) === riverY(x, z)) C.set(0x5fb8e0);
+    else if (h < SEA_Y + 2.6 && coastDw(x, z) > -40) C.set(0xeedcaa);
+    else if (h > 62) C.set(0xf4f7ff);
+    else if (h > 30) C.set(0xa79fb6).lerp(T.set(0x8fb36a), clamp((40 - h) / 10, 0, 1));
     else C.set(0x8fd16a).lerp(T.set(0x6fb85a), sstep(.4, .7, fbm2(x * .03, z * .03)));
     if (!sea && !lake && pathDist(x, z) < 2.6) C.set(0xd9b980);
     // flat cel shading from a north-west light
@@ -13229,7 +13466,7 @@ const MP = (() => {
 
 MP.init();
 window.MP = MP;
-window.__G = G; window.__get = () => ({ P, M, enemies }); window.__dbg = { PERF, DIAG, SET, renderer, scene, camera, toggleMap, BOATS, boardBoat, leaveBoat, WIND, waterY, DOCKS, get FLORA_IM() { return FLORA_IM; }, TREES, GRASS_CH, TREE_CHUNKS, INK_SC, SCEN_SH, get RES() { return RES; }, get HOUSE() { return HOUSE; }, get WBA() { return WBA; }, get COOK() { return COOK; }, openCook, eatItem, buildGrill, INV, addItem, takeItem, toggleBag, openBuilder, interactTarget, syncHome, MS, MISSIONS, advance, setFocus, spawnEnemyAt, talk, nextLine, cam, get P() { return P; }, spawnEnemy, moveF, moveE, moveR, awaken, toggleLock, jump, attack, throwStar, startWave, start, showSelect, showLobby, setPause, saveGame, loadGame, enemies, fx, VFX, CYC, parry, perfectParry, startRiposte, RACE, startRace, wallAhead, FLORA, FLORA_IM, CHESTS, openChest, PROPGEO, FXG, slashArc, vfx, FXPAL, jumpFx, dashBurst, launchMode, setFP, SET, allies, colliders, groundH, gy, enterPerch, nearTree, colTop, PROP_SPOTS, BUSHES, gainXP, PROG, setWeapon, WEAPKIT, WEAPONS, drawBow, looseBow, weaponTick, projs, loop, camera, renderer, scene, wmGain, wmLvl, curW, ufo: ufoStart, get UFO() { return UFO; }, MOUNTS, MSAVE, mkMount, rideOn, dismount, whistle, tamed, mountTick, get TAME() { return TAME; }, VILLAGERS, SIDE, villagerTalk, playCine, cineSkip, get ACT() { return ACT; }, actStartLocal, actEnd, actSetIt, actMsg, BOARD, startFishing, stopFishing, fishKey, get FS() { return FS; }, FISH, sellFish, FISHLOG, cineOpening, cineBoss, cineBell, cineFinale, cineTalkGen, get CINE() { return CINE; }, BOSSES, LINES, MS_: () => MS, updateMissions, sideJob, sideReady, villagerTick, PERF, GRASS_CH, get TREES() { return TREES; }, TREE_CHUNKS, AVATAR, CR, openCreator, closeCreator, crTab, crRandom, setFighter };
+window.__G = G; window.__get = () => ({ P, M, enemies }); window.__dbg = { PERF, DIAG, BAKE, GROUND_CH, coastDw, riverY, REGIONS, RIVERS, seaAt, SET, renderer, scene, camera, toggleMap, BOATS, boardBoat, leaveBoat, WIND, waterY, DOCKS, get FLORA_IM() { return FLORA_IM; }, TREES, GRASS_CH, TREE_CHUNKS, INK_SC, SCEN_SH, get RES() { return RES; }, get HOUSE() { return HOUSE; }, get WBA() { return WBA; }, get COOK() { return COOK; }, openCook, eatItem, buildGrill, INV, addItem, takeItem, toggleBag, openBuilder, interactTarget, syncHome, MS, MISSIONS, advance, setFocus, spawnEnemyAt, talk, nextLine, cam, get P() { return P; }, spawnEnemy, moveF, moveE, moveR, awaken, toggleLock, jump, attack, throwStar, startWave, start, showSelect, showLobby, setPause, saveGame, loadGame, enemies, fx, VFX, CYC, parry, perfectParry, startRiposte, RACE, startRace, wallAhead, FLORA, FLORA_IM, CHESTS, openChest, PROPGEO, FXG, slashArc, vfx, FXPAL, jumpFx, dashBurst, launchMode, setFP, SET, allies, colliders, groundH, gy, enterPerch, nearTree, colTop, PROP_SPOTS, BUSHES, gainXP, PROG, setWeapon, WEAPKIT, WEAPONS, drawBow, looseBow, weaponTick, projs, loop, camera, renderer, scene, wmGain, wmLvl, curW, ufo: ufoStart, get UFO() { return UFO; }, MOUNTS, MSAVE, mkMount, rideOn, dismount, whistle, tamed, mountTick, get TAME() { return TAME; }, VILLAGERS, SIDE, villagerTalk, playCine, cineSkip, get ACT() { return ACT; }, actStartLocal, actEnd, actSetIt, actMsg, BOARD, startFishing, stopFishing, fishKey, get FS() { return FS; }, FISH, sellFish, FISHLOG, cineOpening, cineBoss, cineBell, cineFinale, cineTalkGen, get CINE() { return CINE; }, BOSSES, LINES, MS_: () => MS, updateMissions, sideJob, sideReady, villagerTick, PERF, GRASS_CH, get TREES() { return TREES; }, TREE_CHUNKS, AVATAR, CR, openCreator, closeCreator, crTab, crRandom, setFighter };
 })();
 </script>
 <script>/* =====================================================================
