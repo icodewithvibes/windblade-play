@@ -2448,7 +2448,7 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
     const rootG = new THREE.Group(); rootG.name = 'wb_home'; scene.add(rootG);
     const houseG = new THREE.Group(), ghostG = new THREE.Group(), gridG = new THREE.Group();
     rootG.add(houseG, ghostG, gridG); gridG.visible = false;
-    let records = [];                          // {im, i, m, t, k, n, pe, e}
+    let records = [], baked = [];                          // {im, i, m, t, k, n, pe, e}
     let undoS = [], redoS = [];
     const B = { on: false, tool: 'room', sel: null, storey: 0, rot: 0, size: 0, tier: 0, cut: 'auto', hover: null, msg: '', lastCam: null,
                 variant: { hill: 'mound', wall: 'kit_door_shoji', fence: 'bky_fence_bamboo_2', ground: 'bky_path_stepping_2', grass: 'grass_zoysia', flower: 'flower_lycoris', floor: 'tatami', role: 'roof', swatch: 0, room: 'add' } };
@@ -2587,6 +2587,7 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
       if (!H) return;
       applyTurn();
       for (const c of houseG.children.slice()) { houseG.remove(c); if (c.isInstancedMesh) c.dispose && c.dispose(); }
+      for (const m of baked) m.geometry.dispose(); baked = [];
       records = [];
       const shell = genHouse(H), list = shell.filter(e => e.t !== 'roofcol').concat(items(), yard());
       const cmap = colorMap(H), groups = new Map();
@@ -2608,15 +2609,56 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
           records.push({ im, i, m: M.clone(), e });
         });
         im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
-        im.castShadow = true; im.receiveShadow = true; im.userData.wbHome = true;
-        houseG.add(im); if (GLOW[grp.hex] !== 1) ink(im, /^bky_path|kit_floor|bk_floor_edge/.test(grp.list[0].e.p) ? INK.far : INK.prop);
+        im.castShadow = true; im.receiveShadow = true; im.userData.wbHome = true; im.userData.hex = grp.hex;
+        im.userData.inkPx = GLOW[grp.hex] === 1 ? 0 : /^bky_path|kit_floor|bk_floor_edge/.test(grp.list[0].e.p) ? INK.far : INK.prop;
+        houseG.add(im); if (im.userData.inkPx) ink(im, im.userData.inkPx);
       }
       buildFlora();
       buildColliders(shell.concat(items(), yard()));
       buildDoors(shell); buildLight();
       applyCut(true);
-      if (B.on) drawGrid();
+      if (B.on) drawGrid(); else bake();
       if (o.onChange) o.onChange(H);
+    }
+    // outside the builder the house never changes: every piece that shares a material is baked into one mesh
+    // (~190 draw calls -> ~30). The instanced pieces come back the moment the builder opens.
+    // (baked: declared next to records)
+    function unbake() { for (const m of baked) { houseG.remove(m); m.geometry.dispose(); } baked = []; for (const r of records) r.im.visible = true; }
+    function bake() {
+      unbake();
+      const byKey = new Map(), seen = new Set();
+      for (const r of records) { const im = r.im; if (seen.has(im) || GLOW[im.userData.hex] === 1) continue; seen.add(im); const k = presetFor(im.userData.hex) + '|' + im.userData.inkPx; if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(im); }
+      const v = new V3(), M = new THREE.Matrix4(), N = new THREE.Matrix3(), C = new THREE.Color();
+      for (const [, list] of byKey) {
+        let nv = 0, ni = 0, hasUv = false;
+        for (const im of list) { const g = im.geometry; nv += g.attributes.position.count * im.count; ni += (g.index ? g.index.count : g.attributes.position.count) * im.count; if (g.attributes.uv) hasUv = true; }
+        const P = new Float32Array(nv * 3), NO = new Float32Array(nv * 3), CO = new Float32Array(nv * 3), UV = hasUv ? new Float32Array(nv * 2) : null, I = new Uint32Array(ni);
+        let vo = 0, io = 0;
+        for (const im of list) {
+          const g = im.geometry, pa = g.attributes.position, na = g.attributes.normal, ca = g.attributes.color, ua = g.attributes.uv, ix = g.index, n = pa.count;
+          for (let i = 0; i < im.count; i++) {
+            im.getMatrixAt(i, M); N.getNormalMatrix(M);
+            if (im.instanceColor) C.fromArray(im.instanceColor.array, i * 3); else C.setRGB(1, 1, 1);
+            for (let j = 0; j < n; j++) {
+              const q = (vo + j) * 3;
+              v.fromBufferAttribute(pa, j).applyMatrix4(M); P[q] = v.x; P[q + 1] = v.y; P[q + 2] = v.z;
+              if (na) { v.fromBufferAttribute(na, j).applyMatrix3(N).normalize(); NO[q] = v.x; NO[q + 1] = v.y; NO[q + 2] = v.z; }
+              CO[q] = C.r * (ca ? ca.getX(j) : 1); CO[q + 1] = C.g * (ca ? ca.getY(j) : 1); CO[q + 2] = C.b * (ca ? ca.getZ(j) : 1);
+              if (UV && ua) { UV[(vo + j) * 2] = ua.getX(j); UV[(vo + j) * 2 + 1] = ua.getY(j); }
+            }
+            if (ix) for (let j = 0; j < ix.count; j++) I[io++] = vo + ix.getX(j); else for (let j = 0; j < n; j++) I[io++] = vo + j;
+            vo += n;
+          }
+        }
+        const bg = new THREE.BufferGeometry();
+        bg.setAttribute('position', new THREE.BufferAttribute(P, 3)); bg.setAttribute('normal', new THREE.BufferAttribute(NO, 3)); bg.setAttribute('color', new THREE.BufferAttribute(CO, 3));
+        if (UV) bg.setAttribute('uv', new THREE.BufferAttribute(UV, 2));
+        bg.setIndex(new THREE.BufferAttribute(I, 1)); bg.computeBoundingSphere(); bg.computeBoundingBox();
+        const mesh = new THREE.Mesh(bg, mat(list[0].userData.hex, true));
+        mesh.castShadow = mesh.receiveShadow = true; mesh.userData.wbHome = true; mesh.matrixAutoUpdate = false;
+        houseG.add(mesh); if (list[0].userData.inkPx) ink(mesh, list[0].userData.inkPx); baked.push(mesh);
+        for (const im of list) im.visible = false;
+      }
     }
     // grass and flowers per yard cell (instanced; flora.glb geometry when available)
     function buildFlora() {
@@ -3326,7 +3368,7 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
       if (dom) { dom.addEventListener('pointermove', onMove); dom.addEventListener('pointerdown', onDown); addEventListener('pointerup', onUp); dom.addEventListener('wheel', onWheel, { passive: false }); dom.addEventListener('contextmenu', prevent); dom.addEventListener('pointerleave', onLeave); }
       if (typeof addEventListener !== 'undefined') { addEventListener('keydown', onKey); addEventListener('keyup', onKeyUp); }
       if (o.ui !== false) showUI(true);
-      drawGrid(); applyCut(true); refreshUI();
+      unbake(); drawGrid(); applyCut(true); refreshUI();
     }
     const prevent = e => e.preventDefault(), onLeave = () => { mouse.in = false; };
     function exitBuild() {
@@ -3335,7 +3377,7 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
       if (dom) { dom.removeEventListener('pointermove', onMove); dom.removeEventListener('pointerdown', onDown); removeEventListener('pointerup', onUp); dom.removeEventListener('wheel', onWheel); dom.removeEventListener('contextmenu', prevent); dom.removeEventListener('pointerleave', onLeave); }
       if (typeof removeEventListener !== 'undefined') { removeEventListener('keydown', onKey); removeEventListener('keyup', onKeyUp); }
       if (camera && cam.saved) { camera.position.copy(cam.saved.p); camera.quaternion.copy(cam.saved.q); }
-      showUI(false); applyCut(true);
+      showUI(false); applyCut(true); bake();
       if (o.onExit) o.onExit();
     }
     function update(dt) {
@@ -5035,7 +5077,7 @@ const PERF = (() => {
   const ua = navigator.userAgent, cores = navigator.hardwareConcurrency || 8, mem = navigator.deviceMemory || 8;
   const weakGpu = /Mali|PowerVR|Adreno \(TM\) [3-6]\d\d|Intel\(R\) (HD|UHD) Graphics( [4-6]\d\d)?(?!\d)|SwiftShader|llvmpipe|Software/i.test(gpu);
   const strongGpu = /NVIDIA|GeForce|Radeon|Iris|Apple M|Adreno \(TM\) [7-9]\d\d/i.test(gpu);
-  const weak = weakGpu || (!strongGpu && (/CrOS/.test(ua) || mem <= 4) && cores <= 8);
+  const weak = weakGpu || /CrOS/.test(ua) || (!strongGpu && mem <= 4 && cores <= 8);
   const TIER = {
     // ultra (picked by hand, never by Auto): native resolution up to 3x, sharper and wider sun shadows, longer view
     ultra: { dpr: 3, ld: 'ultra', grass: 999, chars: 999, minScale: .85, dens: 1, near: 1, trees: 1e9, far: 1200, scShadow: true },
@@ -5044,10 +5086,11 @@ const PERF = (() => {
     low: { dpr: 1, ld: 'low', grass: 46, chars: 75, minScale: .8, dens: .42, near: .55, trees: 175, far: 245, scShadow: false, maxH: 720, lite: true },
     // lowest: for ARM Chromebook GPUs (Mali / PowerVR). 720p render (never below ~560p: no pixel mush), one-octave grain, small sun shadow map (characters and trees) redrawn every other frame, no sun shadow-map pass (contact blobs stay),
     // outlines kept on characters, buildings and near trees only, short haze, sparse far grass, reduced far animation
-    min: { dpr: 1, ld: 'min', grass: 34, chars: 60, minScale: .78, dens: .3, near: .45, trees: 125, far: 190, scShadow: false, maxH: 720, lite: true },
+    min: { dpr: 1, ld: 'min', grass: 26, chars: 45, minScale: .78, dens: .3, near: .45, trees: 110, far: 180, scShadow: false, shadows: false, inkSc: false, maxH: 720, lite: true },
   };
   const veryWeak = /Mali|PowerVR|SwiftShader|llvmpipe|Software|Adreno \(TM\) [3-5]\d\d/i.test(gpu);
-  const startTier = veryWeak ? 'min' : weak ? 'low' : 'high', ORDER = ['high', 'med', 'low', 'min'];
+  const cros = /CrOS/.test(ua);   // every Chromebook starts on the lowest tier (Auto steps up if there is headroom)
+  const startTier = veryWeak || cros ? 'min' : weak ? 'low' : 'high', ORDER = ['high', 'med', 'low', 'min'];
   const P = { gpu, weak, veryWeak, TIER, lite: !!TIER[startTier].lite, mode: 'auto', tier: startTier, scale: 1, ema: 16.7, slow: 0, fast: 0, frame: 0, show: false, js: 0 };
   P.setMode = m => {
     P.mode = TIER[m] || m === 'auto' ? m : 'auto';
@@ -5145,7 +5188,7 @@ addEventListener('resize', () => {
 });
 scene.add(new THREE.HemisphereLight(0xd6ecff, 0x8aa06a, 0.62));
 const sun = new THREE.DirectionalLight(0xfff1dc, 0.9);
-sun.castShadow = true;
+sun.castShadow = PERF.TIER[PERF.tier].shadows !== false;
 sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 160 });
 sun.shadow.bias = -0.0008;
@@ -5180,7 +5223,7 @@ const TOONS = [];   // every toon material, so a tier change can switch the ligh
 function toon(color, o = {}) {
   const { texS = 3.2, texA = .17, fib = 0, cloth = false, hair = false, sway = 0, ...rest } = o;
   delete rest.flatShading;
-  const m = new THREE.MeshToonMaterial(Object.assign({ color, gradientMap: ramp }, rest));
+  const m = new THREE.MeshToonMaterial(Object.assign({ color, gradientMap: ramp }, rest)); m.userData.sway = sway; m.userData.toon = { texS, texA, fib, cloth, hair };
   m.onBeforeCompile = sh => {
     sh.uniforms.uFocus = CEL.focus; sh.uniforms.uTime = CEL.time; sh.uniforms.uSway = { value: sway }; sh.uniforms.uShade = CEL.shade; sh.uniforms.uLit = CEL.lit; sh.uniforms.uCut = CEL.cut; sh.uniforms.uRim = CEL.rim;
     sh.uniforms.uTexS = { value: cloth ? 9 : texS }; sh.uniforms.uTexA = { value: texA }; sh.uniforms.uFib = { value: cloth ? 1 : fib }; sh.uniforms.uHair = { value: hair ? 1 : 0 };
@@ -5657,10 +5700,87 @@ function cellify() {
     c.matrixAutoUpdate = false; c.updateMatrix(); c.updateMatrixWorld = _noMatUpd;
   }
 }
+// Inside a cell most batches hold only one or two props, so each still costs a draw call (~50 per cell, ~700 a frame).
+// Static batches that share a material are baked into one mesh per cell (instance transforms and colours written
+// into the vertices). Trees (sway, LOD), grass (thinned at runtime), the home-plot flora and huge batches stay instanced.
+function bakeInstances(list, withColor, withUv) {
+  let nv = 0, ni = 0; for (const im of list) { const g = im.geometry; nv += g.attributes.position.count * im.count; ni += (g.index ? g.index.count : g.attributes.position.count) * im.count; }
+  const P = new Float32Array(nv * 3), NO = new Float32Array(nv * 3), CO = withColor ? new Float32Array(nv * 3) : null, UV = withUv ? new Float32Array(nv * 2) : null, I = new Uint32Array(ni);
+  const v = new V3(), M = new THREE.Matrix4(), IM = new THREE.Matrix4(), N = new THREE.Matrix3(), C = new THREE.Color();
+  let vo = 0, io = 0;
+  for (const im of list) {
+    const g = im.geometry, pa = g.attributes.position, na = g.attributes.normal, ca = g.attributes.color, ua = g.attributes.uv, ix = g.index, n = pa.count, src = im.userData.bakeSrc || im;
+    for (let i = 0; i < im.count; i++) {
+      src.getMatrixAt(i, IM); M.multiplyMatrices(src.matrixWorld, IM); N.getNormalMatrix(M);
+      if (src.instanceColor) C.fromArray(src.instanceColor.array, i * 3); else C.setRGB(1, 1, 1);
+      if (im.userData.bakeTint) C.multiply(im.userData.bakeTint);
+      for (let j = 0; j < n; j++) {
+        const q = (vo + j) * 3;
+        v.fromBufferAttribute(pa, j).applyMatrix4(M); P[q] = v.x; P[q + 1] = v.y; P[q + 2] = v.z;
+        if (na) { v.fromBufferAttribute(na, j).applyMatrix3(N).normalize(); NO[q] = v.x; NO[q + 1] = v.y; NO[q + 2] = v.z; }
+        if (CO) { const vc = ca && im.material.vertexColors; CO[q] = C.r * (vc ? ca.getX(j) : 1); CO[q + 1] = C.g * (vc ? ca.getY(j) : 1); CO[q + 2] = C.b * (vc ? ca.getZ(j) : 1); }
+        if (UV) { UV[(vo + j) * 2] = ua.getX(j); UV[(vo + j) * 2 + 1] = ua.getY(j); }
+      }
+      if (ix) for (let j = 0; j < ix.count; j++) I[io++] = vo + ix.getX(j); else for (let j = 0; j < n; j++) I[io++] = vo + j;
+      vo += n;
+    }
+  }
+  const bg = new THREE.BufferGeometry();
+  bg.setAttribute('position', new THREE.BufferAttribute(P, 3)); bg.setAttribute('normal', new THREE.BufferAttribute(NO, 3));
+  if (CO) bg.setAttribute('color', new THREE.BufferAttribute(CO, 3)); if (UV) bg.setAttribute('uv', new THREE.BufferAttribute(UV, 2));
+  bg.setIndex(new THREE.BufferAttribute(I, 1)); bg.computeBoundingSphere(); bg.computeBoundingBox();
+  return bg;
+}
+const BAKE_MATS = {};
+function mergeCells() {
+  const keep = new Set(); for (const C of TREE_CHUNKS) for (const im of C.l0.concat(C.l1)) keep.add(im);
+  for (const c of GRASS_CH) keep.add(c.im); for (const im of FLORA_IM) keep.add(im);
+  const shSet = new Set(SCEN_SH), inkSet = new Set(INK_SC); let before = 0, after = 0;
+  for (const cell of CELLS) {
+    const groups = new Map();
+    for (const im of cell.children.slice()) {
+      if (!im.isInstancedMesh) continue; before++;
+      const m = im.material, g = im.geometry;
+      if (keep.has(im) || Array.isArray(m) || (m.userData && m.userData.sway) || im.count > 24 || im.count * g.attributes.position.count > 40000 || !g.attributes.normal || g.morphAttributes.position) { after++; continue; }
+      const ink = im.children.find(o => o.isInstancedMesh);
+      // plain toon materials (no texture, opaque, no glow) differ only by colour: fold the colour into the vertices and
+      // share one vertex-coloured material per shading setup, so different props in a cell merge into one draw
+      const T = m.userData && m.userData.toon, plain = T && m.isMeshToonMaterial && !m.map && !m.transparent && !m.alphaTest && m.emissive.getHex() === 0;
+      let mk;
+      if (plain) { mk = 'T' + JSON.stringify(T) + m.side + m.flatShading; im.userData.bakeTint = m.color.clone(); }
+      else { if (im.instanceColor && !m.vertexColors) { after++; continue; } mk = m.uuid; }
+      const k = mk + '|' + (plain ? '' : !!g.attributes.uv) + '|' + im.castShadow + im.receiveShadow + shSet.has(im) + '|' + (ink ? ink.material.uuid + inkSet.has(ink) : '-');
+      if (!groups.has(k)) groups.set(k, []); groups.get(k).push(im);
+    }
+    for (const [, list] of groups) {
+      const im0 = list[0];
+      if (list.length < 2 && im0.count < 2) { after++; continue; }
+      im0.updateMatrixWorld(true);
+      const tint = !!im0.userData.bakeTint, T = im0.material.userData.toon;
+      const mat = tint ? (BAKE_MATS[JSON.stringify(T) + im0.material.side + im0.material.flatShading] ||= Object.assign(toon(0xffffff, Object.assign({ vertexColors: true, flatShading: im0.material.flatShading }, T)), { side: im0.material.side })) : im0.material;
+      const mesh = new THREE.Mesh(bakeInstances(list, tint || !!im0.material.vertexColors, !tint && !!im0.geometry.attributes.uv), mat);
+      mesh.castShadow = im0.castShadow; mesh.receiveShadow = im0.receiveShadow; mesh.matrixAutoUpdate = false; mesh.userData.baked = true;
+      cell.add(mesh); after++;
+      if (shSet.has(im0)) SCEN_SH.push(mesh);
+      const ink0 = im0.children.find(o => o.isInstancedMesh);
+      if (ink0) {
+        const inks = list.map(im => { const o = im.children.find(q => q.isInstancedMesh); o.userData.bakeSrc = im; return o; });
+        const hull = new THREE.Mesh(bakeInstances(inks, false, false), ink0.material); hull.raycast = () => {}; hull.matrixAutoUpdate = false; hull.userData.isInk = ink0.userData.isInk;
+        mesh.add(hull); hull.updateMatrixWorld(true); after++;
+        if (inkSet.has(ink0)) { INK_SC.push(hull); hull.visible = ink0.visible; }
+      }
+      mesh.updateMatrixWorld(true); mesh.updateMatrixWorld = _noMatUpd; for (const h of mesh.children) h.updateMatrixWorld = _noMatUpd;
+      for (const im of list) { cell.remove(im); const si = SCEN_SH.indexOf(im); if (si >= 0) SCEN_SH.splice(si, 1); for (const o of im.children) { const ii = INK_SC.indexOf(o); if (ii >= 0) INK_SC.splice(ii, 1); } }
+    }
+  }
+  window.__merged = before + ' batches -> ' + after;
+}
 const _cellFr = new THREE.Frustum(), _cellM = new THREE.Matrix4();
 function cellCull() {
   _cellM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); _cellFr.setFromProjectionMatrix(_cellM);
-  for (const c of CELLS) c.visible = _cellFr.intersectsSphere(c.userData.sph);
+  // cells lying wholly past the fog's end would be drawn in solid fog colour: skip them (no visible change)
+  const fe = scene.fog ? scene.fog.far : 1e9, cp = camera.position;
+  for (const c of CELLS) { const S = c.userData.sph; c.visible = S.center.distanceTo(cp) - S.radius < fe && _cellFr.intersectsSphere(S); }
 }
 function charUncull() { for (const g of _cullHid) g.visible = true; _cullHid.length = 0; }
 const GRASS_CH = [];
@@ -5753,7 +5873,7 @@ function spawnTrees(root) {
           const h = Math.abs(t.x * 12.9898 + t.z * 78.233) % 1;   // per-instance painted tint, tiny and flat
           im.setColorAt(i, col.setRGB(1 + (h - .5) * .08, 1 + (Math.abs(h * 7 % 1) - .5) * .06, 1 - (h - .5) * .05));
         });
-        im.castShadow = lod === 0 && part !== 'shell'; im.receiveShadow = true;
+        im.castShadow = lod === 0 && part !== 'shell'; im.receiveShadow = true; im.userData.part = part; im.userData.bush = T.kind === 'bush';
         if (part === 'bark') addInk(im, lod ? INK.far : INK.prop);
         else if (part === 'shell') addInk(im, INK.far, 'leaf');
         im.frustumCulled = false; scene.add(im); (lod ? C.l1 : C.l0).push(im);
@@ -5769,13 +5889,15 @@ const TREE_LOD0 = () => ({ ultra: 120, high: 80, med: 50, low: 20, min: 13 }[PER
 function updateTrees(dt) {
   if (!TREE_CHUNKS.length) return;
   _tPm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); _tFr.setFromProjectionMatrix(_tPm);
-  const cx = camera.position.x, cz = camera.position.z, lod0 = TREE_LOD0(), far = Math.min(FOG.far, PERF.TIER[PERF.tier].trees), ink1 = PERF.tier !== 'low' && PERF.tier !== 'min';
+  const cx = camera.position.x, cz = camera.position.z, lod0 = TREE_LOD0(), far = Math.min(FOG.far, PERF.TIER[PERF.tier].trees), ink1 = PERF.tier !== 'low' && PERF.tier !== 'min', lite = PERF.tier === 'min';
   for (const C of TREE_CHUNKS) {
     const d = Math.hypot(C.x - cx, C.z - cz) - C.r * .7;
     _tSp.center.set(C.x, C.y, C.z); _tSp.radius = C.r;
     const vis = d < far && _tFr.intersectsSphere(_tSp), near = d < lod0;
     for (const m of C.l0) m.visible = vis && near;
-    for (const m of C.l1) { m.visible = vis && !near; if (m.visible) for (const ch of m.children) ch.visible = ink1; }
+    // lowest tier: far trees drop the inner canopy shell (leaf cards cover it) and far bushes drop out
+    const thin = lite && vis && !near;
+    for (const m of C.l1) { m.visible = vis && !near && !(thin && (m.userData.part === 'shell' || (m.userData.bush && d > 35))); if (m.visible) for (const ch of m.children) ch.visible = ink1; }
   }
   updateFalling(dt);
 }
@@ -5853,7 +5975,7 @@ function placeInstanced(geo, mat, list, ink = INK.prop, shadow = true, cull = fa
     im.castShadow = shadow; im.receiveShadow = true; im.frustumCulled = true; scene.add(im);   // r128 InstancedMesh defaults to never culling
     if (hull) {
       const o = new THREE.InstancedMesh(wrap(hull, new THREE.Sphere(sph.center.clone(), sph.radius + .3)), inkMat(ink, ''), L.length);
-      o.instanceMatrix = im.instanceMatrix; o.raycast = () => {}; o.frustumCulled = true; im.add(o); INK_SC.push(o);
+      o.instanceMatrix = im.instanceMatrix; o.raycast = () => {}; o.frustumCulled = true; im.add(o); INK_SC.push(o); o.visible = PERF.TIER[PERF.tier].inkSc !== false;
     }
     if (cull) GRASS_CH.push({ im, x: cx, z: cz, r: sph.radius, n: L.length });
     if (shadow) SCEN_SH.push(im);
@@ -12640,7 +12762,7 @@ loadAssets().then(() => {
   M.ch.anim.play('idle');
   initHome();
   initAnimals(); initCooking(); renderBag();
-  freezeStatic(); cellify();
+  freezeStatic(); cellify(); mergeCells();
   showLobby();
   if (window.WBUI) WBUI.init(); else window.__wbuiPending = true;   // the UI script may parse after assets load
   const b = $('startBtn'); b.disabled = false; b.textContent = 'PLAY';
