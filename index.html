@@ -3788,7 +3788,9 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
       if (A.hopT > 0 && m.acts.jump) return;          // let the leap clip play out
       const walkC = MODELS[A.id].meta.clips && MODELS[A.id].meta.clips.walk, runC = MODELS[A.id].meta.clips && MODELS[A.id].meta.clips.run;
       const ws = walkC ? walkC.speed : S.walk, rs = runC ? runC.speed : S.run;
-      if (sp > S.walk * 1.6) play(m, 'run', .18, Math.max(.6, Math.min(1.8, sp / rs)));
+      const trotC = MODELS[A.id].meta.clips && MODELS[A.id].meta.clips.trot, ts = trotC ? trotC.speed : (S.walk + S.run) * .4;
+      if (m.acts.trot && sp > S.walk * 1.6 && sp < S.run * .62) play(m, 'trot', .2, Math.max(.6, Math.min(1.8, sp / ts)));
+      else if (sp > S.walk * 1.6) play(m, 'run', .18, Math.max(.6, Math.min(1.8, sp / rs)));
       else if (sp > .08) play(m, 'walk', .25, Math.max(.5, Math.min(2, sp / ws)));
     }
     let lastPl = null, paceS = 0;
@@ -3813,6 +3815,10 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
         // noise: sprinting carries, standing still almost vanishes; sneaking always counts as quiet
         const fearR = (pl.sneak ? S.sneakFear : S.fear) * (pl.sneak ? 1 : pace > 7 ? 1.35 : pace < .5 ? .7 : 1);
         let scared = d2p < fearR || (A.hurtT > 0);
+        // cows are placid: being near them is fine, only a blow or someone sprinting right into them startles one
+        if (A.id === 'cow') scared = A.hurtT > 0 || (d2p < 2.6 && pace > 6);
+        if (S.aggressive && A.hp > S.hp * .3) scared = false;   // a healthy boar stands its ground (warns, then charges)
+        A.still = pace < .4 ? (A.still || 0) + dt : 0;
         // deer: a wary freeze first. Head up, facing you, ears forward; keep coming (or move fast) and it bolts,
         // stand still or back off and it slowly goes back to grazing. A patient hunter gets a clean shot.
         if (A.id === 'deer' && !scared && A.state !== 'flee' && d2p < fearR * 1.7 && (pace > .5 || A.state === 'alert')) {
@@ -3830,9 +3836,18 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
         }
         A.hurtT = (A.hurtT || 0) - dt;
         // aggressive boar: charge instead of fleeing while healthy
-        if (S.aggressive && A.hp > S.hp * .3 && d2p < 9.5 && A.state !== 'charge' && A.state !== 'recover' && A.chargeCD <= 0) { A.state = 'charge'; A.t = 3.2; ctx.pop && ctx.pop(A.pos.clone().add(new V3(0, 1.4, 0)), '!', 'big', 40, '#ff6b5b'); }
+        // boar: territorial. Inside ~13 m it stops, faces you and stamps/snorts a warning; back off and it goes back
+        // to rooting, keep coming (or rush it) and it charges. Sneaking lets you slip past much closer.
+        const warnR = pl.sneak ? 6 : 13;
+        if (S.aggressive && A.hp > S.hp * .3 && d2p < warnR && !['charge', 'recover', 'warn', 'retreat'].includes(A.state) && A.chargeCD <= 0 && d2p >= 7) {
+          A.state = 'warn'; A.t = rnd(1.4, 2.2); A.warnD = d2p; A.stampT = 0;
+          ctx.pop && ctx.pop(A.pos.clone().add(new V3(0, 1.3, 0)), 'Snort!', '', 24, '#ffb08a');
+        }
+        if (A.state === 'warn' && (d2p < A.warnD - 2 || pace > 7 || A.hurtT > 0)) { A.state = 'idle'; A.t = 0; A.chargeCD = 0; A.warnGo = true; }
+        if (S.aggressive && A.hp > S.hp * .3 && (d2p < 7 || A.warnGo) && d2p < 16 && A.state !== 'charge' && A.state !== 'recover' && A.state !== 'retreat' && A.chargeCD <= 0) { A.warnGo = false; A.state = 'charge'; A.t = 3.2; ctx.pop && ctx.pop(A.pos.clone().add(new V3(0, 1.4, 0)), '!', 'big', 40, '#ff6b5b'); }
         else if (scared && A.state !== 'flee' && A.state !== 'charge' && A.state !== 'recover') {
-          A.state = 'flee'; A.t = A.id === 'deer' ? rnd(4.5, 7) : rnd(2.5, 4.5); A.zig = rnd(0, 6);
+          A.state = 'flee'; A.t = A.id === 'deer' ? rnd(4.5, 7) : A.id === 'chicken' ? rnd(.8, 1.6) : A.id === 'cow' ? rnd(1.5, 2.5) : rnd(2.5, 4.5); A.zig = rnd(0, 6);
+          if (A.id === 'chicken' && !(A.flapT > 0) && Math.random() < .6) A.flapT = 1.1;    // a squawking flutter
           if (A.flock) for (const B of list) if (B !== A && !B.dead && B.id === A.id && B.pos.distanceTo(A.pos) < 12 && B.state !== 'flee') { B.state = 'flee'; B.t = rnd(2, 4); }   // the herd bolts together
         }
         if (A.state === 'sit') {
@@ -3848,8 +3863,11 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
             if (A.leapT <= 0 && !(A.hopT > 0)) { A.leapT = rnd(1.4, 2.6); A.hopT = .55; if (A.b.acts.jump) play(A.b, 'jump', .08, 1.6); }
           }
           const hd = Math.hypot(tx - A.home.x, tz - A.home.z); if (hd > A.home.r * 2.2) { tx = (tx + A.home.x) / 2; tz = (tz + A.home.z) / 2; }
-          moveToward(A, tx, tz, S.run, dt); locomote(A);
-          if (A.t <= 0 && d2p > fearR * 1.3) { A.state = 'idle'; A.t = rnd(1, 3); }
+          moveToward(A, tx, tz, A.id === 'cow' ? S.run * .45 : S.run, dt); locomote(A);   // a startled cow only trots off a few steps
+          if (A.t <= 0 && d2p > fearR * 1.3) {
+            // safe distance: stop and look back at what scared it before settling (chickens just go back to pecking)
+            if (A.id === 'chicken') { A.state = 'graze'; A.t = rnd(2, 5); } else { A.state = 'watch'; A.t = rnd(2, 4.5); }
+          }
         } else if (A.state === 'charge') {
           moveToward(A, px, pz, S.run * 1.05, dt); locomote(A);
           if (d2p < 1.25 && A.hitCD <= 0) {
@@ -3861,12 +3879,35 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
         } else if (A.state === 'recover') {
           A.speed *= Math.max(0, 1 - dt * 3); A.pos.x += Math.sin(A.yaw) * A.speed * dt; A.pos.z += Math.cos(A.yaw) * A.speed * dt;
           play(A.b, A.speed > .3 ? 'walk' : 'idle', .3);
-          if (A.t <= 0) { A.state = 'idle'; A.t = rnd(.5, 1.5); }
+          if (A.t <= 0) { A.state = 'retreat'; A.t = rnd(1.6, 2.6); }
+        } else if (A.state === 'retreat') {          // boar trots off after a charge, then wheels round to face you again
+          const ax = A.pos.x - px, az = A.pos.z - pz, l = Math.hypot(ax, az) || 1;
+          moveToward(A, A.pos.x + ax / l * 5, A.pos.z + az / l * 5, S.run * .5, dt); locomote(A);
+          if (A.t <= 0) { A.state = 'watch'; A.t = rnd(1.2, 2.2); }
+        } else if (A.state === 'warn') {             // head down, side-on stamping, snorts
+          A.speed *= Math.max(0, 1 - dt * 6); play(A.b, 'idle', .2, 1.6);
+          A.yaw = angLerp(A.yaw, Math.atan2(px - A.pos.x, pz - A.pos.z), Math.min(1, dt * 5));
+          A.stampT -= dt; if (A.stampT <= 0) { A.stampT = rnd(.35, .6); A.hopT = .18; }
+          if (A.t <= 0) { if (d2p < A.warnD + 1.5 && d2p < 13) { A.state = 'idle'; A.t = 0; A.warnGo = true; } else { A.state = 'graze'; A.t = rnd(3, 6); A.chargeCD = rnd(2, 4); } }
+        } else if (A.state === 'watch') {            // stands and stares at the player (deer ears up, cows chewing)
+          A.speed *= Math.max(0, 1 - dt * 5); play(A.b, 'idle', .35);
+          A.yaw = angLerp(A.yaw, Math.atan2(px - A.pos.x, pz - A.pos.z), Math.min(1, dt * 2.2));
+          if (A.t <= 0) { A.state = A.id === 'boar' ? 'graze' : 'idle'; A.t = rnd(1, 3); }
+        } else if (A.state === 'approach') {         // curious: hens hoping for scraps, cows wandering over to look
+          const ax = A.pos.x - px, az = A.pos.z - pz, l = Math.hypot(ax, az) || 1, stopAt = A.id === 'cow' ? 3.2 : 1.3;
+          const d = moveToward(A, px + ax / l * stopAt, pz + az / l * stopAt, A.id === 'cow' ? S.walk * .8 : S.walk * 1.4, dt); locomote(A);
+          if (d < .35 || A.t <= 0 || pace > 2) { A.state = A.id === 'chicken' ? 'graze' : 'watch'; A.t = rnd(2.5, 5); }
         } else if (A.state === 'walk') {
-          const d = moveToward(A, A.tgt.x, A.tgt.z, S.walk, dt); locomote(A);
-          if (d < .3 || A.t <= 0) { A.state = 'idle'; A.t = rnd(2, 6); }
+          const burst = A.id === 'chicken' ? (Math.sin(A.t * 7.3) > -.1 ? 1.5 : .05) : 1;     // hens scurry in stop-start bursts
+          const d = moveToward(A, A.tgt.x, A.tgt.z, S.walk * burst, dt); locomote(A);
+          if (d < .3 || A.t <= 0) { A.state = A.id === 'chicken' || A.id === 'boar' ? 'graze' : 'idle'; A.t = rnd(2, 6); }
         } else if (A.state === 'graze') {
-          A.speed = 0; play(A.b, A.id === 'chicken' ? 'peck' : A.id === 'boar' ? 'root' : A.b.acts.graze ? 'graze' : 'idle', .4);
+          A.speed = 0;
+          // deer keep lifting their heads to scan between mouthfuls, turning toward anything nearby
+          A.scanT = (A.scanT ?? rnd(2, 5)) - dt;
+          if (A.id === 'deer' && A.scanT < 0) { play(A.b, 'idle', .3); if (d2p < 40) A.yaw = angLerp(A.yaw, Math.atan2(px - A.pos.x, pz - A.pos.z), Math.min(1, dt * 1.5)); if (A.scanT < -rnd(1, 1.8)) A.scanT = rnd(3, 6); }
+          else play(A.b, A.id === 'chicken' ? 'peck' : A.id === 'boar' ? 'root' : A.b.acts.graze ? 'graze' : 'idle', .4);
+          if (A.id === 'chicken' || A.id === 'boar') { A.yaw += Math.sin(A.t * 1.7) * dt * .6; A.pos.x += Math.sin(A.yaw) * dt * .08; A.pos.z += Math.cos(A.yaw) * dt * .08; }   // shuffles while foraging
           if (A.t <= 0) { A.state = 'idle'; A.t = rnd(1, 3); }
         } else {                                       // idle: decide what next
           A.speed *= Math.max(0, 1 - dt * 5); play(A.b, 'idle', .4);
@@ -3874,10 +3915,17 @@ body.wbui #emblem img.wbui-emb{position:absolute;inset:8%;width:84%;height:84%;o
             const r = Math.random();
             A.layT -= 6;
             if (A.id === 'chicken' && A.layT <= 0) { A.state = 'sit'; A.t = rnd(8, 14); }
-            else if (r < .45) { A.state = 'graze'; A.t = rnd(3, 8); }
+            // curiosity: a still player nearby draws hens (food?) and cows (what's that?) over
+            else if ((A.id === 'chicken' && d2p < 9 && A.still > 1.5 && r < .35) || (A.id === 'cow' && d2p < 12 && A.still > 2.5 && r < .25)) { A.state = 'approach'; A.t = 8; }
+            else if ((A.id === 'cow' || A.id === 'deer') && d2p < 16 && r < .5) { A.state = 'watch'; A.t = rnd(2, 4); }
+            else if (r < ({ chicken: .6, boar: .65, deer: .55, cow: .5 }[A.id] || .45)) { A.state = 'graze'; A.t = A.id === 'cow' ? rnd(6, 14) : rnd(3, 8); }
             else {
-              const c = A.flock || A.home, a = rnd(0, TAU), rr = rnd(0, A.home.r);
-              A.tgt = { x: c.x + Math.cos(a) * rr, z: c.z + Math.sin(a) * rr }; A.state = 'walk'; A.t = 12;
+              // herd animals drift after a herd-mate instead of a random point, so the group moves as one
+              const mates = A.flock ? list.filter(B => B !== A && !B.dead && B.id === A.id && B.pos.distanceTo(A.pos) < 18) : [];
+              const c = mates.length && Math.random() < .6 ? mates[Math.random() * mates.length | 0].pos : (A.flock || A.home), a = rnd(0, TAU), rr = mates.length ? rnd(1.5, 4) : rnd(0, A.home.r);
+              A.tgt = { x: c.x + Math.cos(a) * rr, z: c.z + Math.sin(a) * rr };
+              const hd = Math.hypot(A.tgt.x - A.home.x, A.tgt.z - A.home.z); if (hd > A.home.r * 1.6) { A.tgt.x = (A.tgt.x + A.home.x) / 2; A.tgt.z = (A.tgt.z + A.home.z) / 2; }
+              A.state = 'walk'; A.t = 12;
             }
           }
         }
