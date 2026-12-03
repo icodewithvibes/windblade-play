@@ -5023,9 +5023,9 @@ const PERF = (() => {
     high: { dpr: 2, ld: 'high', grass: 999, chars: 999, minScale: .75, dens: 1, near: 1, trees: 1e9, far: 900, scShadow: true },
     med: { dpr: 1.25, ld: 'med', grass: 110, chars: 150, minScale: .7, dens: .8, near: .9, trees: 300, far: 900, scShadow: true },
     low: { dpr: 1, ld: 'low', grass: 46, chars: 75, minScale: .8, dens: .42, near: .55, trees: 175, far: 245, scShadow: false, maxH: 720, lite: true },
-    // lowest: for ARM Chromebook GPUs (Mali / PowerVR). 720p render (never below ~560p: no pixel mush), one-octave grain, no sun shadow-map pass (contact blobs stay),
+    // lowest: for ARM Chromebook GPUs (Mali / PowerVR). 720p render (never below ~560p: no pixel mush), one-octave grain, small sun shadow map (characters and trees) redrawn every other frame, no sun shadow-map pass (contact blobs stay),
     // outlines kept on characters, buildings and near trees only, short haze, sparse far grass, reduced far animation
-    min: { dpr: 1, ld: 'min', grass: 28, chars: 55, minScale: .78, dens: .22, near: .38, trees: 115, far: 190, scShadow: false, maxH: 720, shadows: false, inkSc: false, lite: true },
+    min: { dpr: 1, ld: 'min', grass: 34, chars: 60, minScale: .78, dens: .3, near: .45, trees: 125, far: 190, scShadow: false, maxH: 720, lite: true },
   };
   const veryWeak = /Mali|PowerVR|SwiftShader|llvmpipe|Software|Adreno \(TM\) [3-5]\d\d/i.test(gpu);
   const startTier = veryWeak ? 'min' : weak ? 'low' : 'high', ORDER = ['high', 'med', 'low', 'min'];
@@ -5054,7 +5054,7 @@ const PERF = (() => {
     if (ms > 0 && ms < 250) P.ema += (ms - P.ema) * .06;
     // the sun's shadow map is redrawn every other frame on the low tier, and on any tier running above ~90 fps
     // (it follows the player, so a one-frame lag is invisible) - the shadow pass is a third of all draws
-    if (typeof renderer !== 'undefined') { const lo = P.tier === 'low' || P.ema < 11; renderer.shadowMap.autoUpdate = !lo; if (lo && P.frame % 2 === 0) renderer.shadowMap.needsUpdate = true; }
+    if (typeof renderer !== 'undefined') { const lo = P.tier === 'low' || P.tier === 'min' || P.ema < 11; renderer.shadowMap.autoUpdate = !lo; if (lo && P.frame % 2 === 0) renderer.shadowMap.needsUpdate = true; }
     if (P.mode !== 'auto' && P.mode !== P.tier) return;
     if (P.ema > 40) { P.slow += 4; P.fast = 0; }          // well under 25 fps: react within about a second
     else if (P.ema > 23) { P.slow++; P.fast = 0; } else if (P.ema < 15.5) { P.fast++; P.slow = 0; } else { P.slow = Math.max(0, P.slow - 1); P.fast = Math.max(0, P.fast - 1); }
@@ -5278,6 +5278,23 @@ function part(geo, color, parent, pos, rot, ink = INK.prop, shadow = true) {
 
 /* ================= world: an open valley ================= */
 const colliders = [];
+/* Performance: collide() and groundH() run for every character every frame and scanned all ~900 colliders each
+   time. A spatial grid (8 m cells, each collider listed in every cell its footprint + 3 m touches) answers "what is
+   near here" from one cell. Any add/remove bumps COLV and the grid is rebuilt on the next query; colliders keep
+   being the same live objects, so flags flipped on them (doors, felled trees) apply at once. */
+let COLV = 0, _colGV = -1;
+const COLG = new Map(), COLCELL = 8, COLPAD = 3, _colNone = [];
+for (const k of ['push', 'pop', 'shift', 'unshift', 'splice']) { const f = Array.prototype[k]; colliders[k] = function () { COLV++; return f.apply(this, arguments); }; }
+function colNear(x, z) {
+  if (_colGV !== COLV) {
+    _colGV = COLV; COLG.clear();
+    for (const c of colliders) {
+      const R = (c.r || 0) + COLPAD, x0 = Math.floor((c.x - R) / COLCELL), x1 = Math.floor((c.x + R) / COLCELL), z0 = Math.floor((c.z - R) / COLCELL), z1 = Math.floor((c.z + R) / COLCELL);
+      for (let i = x0; i <= x1; i++) for (let j = z0; j <= z1; j++) { const k = i * 65536 + j; let L = COLG.get(k); if (!L) COLG.set(k, L = []); L.push(c); }
+    }
+  }
+  return COLG.get(Math.floor(x / COLCELL) * 65536 + Math.floor(z / COLCELL)) || _colNone;
+}
 const ARENA = 236;   // edge of the valley
 const _h2 = (x, z) => { const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453; return s - Math.floor(s); };
 function vnoise(x, z) {
@@ -5506,7 +5523,7 @@ function charCull() {
   _cullM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); _cullFr.setFromProjectionMatrix(_cullM);
   const cp = camera.position, maxD = PERF.charDist, keep = P && P.ch && P.ch.root;
   for (const g of scene.children) {
-    if (g.isMesh || g.isLight || g.isCamera || g === keep || !g.visible) continue;
+    if (g.isMesh || g.isLight || g.isCamera || g === keep || !g.visible || g.userData.cell) continue;
     let r = CULLR.get(g);
     if (r === undefined || (r === 0 && (PERF.frame + g.id) % 120 === 0)) {
       let sk = false; g.traverse(o => { if (o.isSkinnedMesh) sk = true; });
@@ -5531,6 +5548,32 @@ function freezeStatic() {
     o.traverse(c => { c.matrixAutoUpdate = false; c.updateMatrixWorld = _noMatUpd; n++; });
   }
   window.__frozen = n;
+}
+/* Performance: the ~4700 scenery batches sit in 64 m map cells; a cell outside the view (padded 30 m so shadows
+   from just off screen still land) is skipped as a whole instead of three.js testing each batch in it. */
+const CELLS = [];
+function cellify() {
+  const S = 64, map = new Map(), owner = new Map();
+  for (const C of TREE_CHUNKS) for (const im of C.l0.concat(C.l1)) owner.set(im, new THREE.Sphere(new V3(C.x, C.y, C.z), C.r));
+  for (const o of scene.children.slice()) {
+    if (!o.isInstancedMesh || o.userData.live) continue;
+    const sp = owner.get(o) || (o.frustumCulled && o.geometry.boundingSphere); if (!sp) continue;
+    const k = Math.floor(sp.center.x / S) + ',' + Math.floor(sp.center.z / S);
+    let c = map.get(k);
+    if (!c) { c = new THREE.Group(); c.userData.cell = true; c.userData.list = []; map.set(k, c); CELLS.push(c); scene.add(c); }
+    scene.remove(o); c.add(o); c.userData.list.push(sp);
+  }
+  for (const c of CELLS) {
+    const L = c.userData.list, ctr = new V3(); for (const sp of L) ctr.add(sp.center); ctr.multiplyScalar(1 / L.length);
+    let r = 0; for (const sp of L) r = Math.max(r, ctr.distanceTo(sp.center) + sp.radius);
+    c.userData.sph = new THREE.Sphere(ctr, r + 30); delete c.userData.list;
+    c.matrixAutoUpdate = false; c.updateMatrix(); c.updateMatrixWorld = _noMatUpd;
+  }
+}
+const _cellFr = new THREE.Frustum(), _cellM = new THREE.Matrix4();
+function cellCull() {
+  _cellM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); _cellFr.setFromProjectionMatrix(_cellM);
+  for (const c of CELLS) c.visible = _cellFr.intersectsSphere(c.userData.sph);
 }
 function charUncull() { for (const g of _cullHid) g.visible = true; _cullHid.length = 0; }
 const GRASS_CH = [];
@@ -7602,7 +7645,7 @@ function colTop(c, x, z) {
 // ground under a point: terrain, or any roof / wall / rock top within a step of the feet
 function groundH(x, z, y) {
   let g = gy(x, z);
-  for (const c of colliders) {
+  for (const c of colNear(x, z)) {
     if (Math.abs(c.x - x) > c.r + .5 || Math.abs(c.z - z) > c.r + .5) continue;
     const t = colTop(c, x, z);
     if (t > g && t <= y + .6) g = t;
@@ -7611,7 +7654,7 @@ function groundH(x, z, y) {
 }
 function collide(pos, r, hit) {
   if (hit) hit.c = null;
-  for (const c of colliders) {
+  for (const c of (r <= COLPAD - .5 ? colNear(pos.x, pos.z) : colliders)) {
     const cy = c.y || 0;
     if (pos.y > cy + c.h || c.bush) continue;
     if (c.lift && pos.y + 1.6 < cy) continue;   // overhead home pieces (upper floors, roofs): walk underneath
@@ -12053,7 +12096,7 @@ function loop(now) {
   if (WBA && P && G.state !== 'build') WBA.update(G.state === 'play' && G.hitstop > 0 ? 0 : dt, P);
   if (G.state !== 'build' && G.state !== 'cook') updateCamera(raw);
   if (G.state === 'cook' && COOK) { COOK.update(raw, innerWidth / innerHeight); renderer.render(COOK.scene, COOK.camera); }
-  else { camera.updateMatrixWorld(); charCull(); if (window.LookDev && LookDev.active) LookDev.render(); else renderer.render(scene, camera); charUncull(); }
+  else { camera.updateMatrixWorld(); cellCull(); charCull(); if (window.LookDev && LookDev.active) LookDev.render(); else renderer.render(scene, camera); charUncull(); }
   if (G.state === 'skills') renderSkillPreview(raw);
   PERF.js += (performance.now() - t0 - PERF.js) * .05;
 }
@@ -12072,7 +12115,7 @@ loadAssets().then(() => {
   M.ch.anim.play('idle');
   initHome();
   initAnimals(); initCooking(); renderBag();
-  freezeStatic();
+  freezeStatic(); cellify();
   showLobby();
   if (window.WBUI) WBUI.init(); else window.__wbuiPending = true;   // the UI script may parse after assets load
   const b = $('startBtn'); b.disabled = false; b.textContent = 'PLAY';
